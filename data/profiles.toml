@@ -1,0 +1,103 @@
+# Optional role-specific coverage profiles activated via `--profile <name>`.
+# Default mode (`general` / omitted) applies no role-specific gap assumptions.
+
+[[profiles]]
+name = "frontend"
+display_name = "Frontend"
+tracked_skills = [
+    "HTML", "CSS", "Sass/SCSS", "Tailwind CSS", "JavaScript", "TypeScript",
+    "React", "Next.js", "Vue", "Nuxt", "Angular", "Svelte", "Solid",
+    "Jest", "Vitest", "React Testing Library", "Cypress", "Playwright",
+    "Accessibility", "Figma", "Storybook", "Design Systems",
+]
+
+[[profiles.requirements]]
+label = "HTML"
+any_skill = ["HTML"]
+
+[[profiles.requirements]]
+label = "CSS/styling"
+any_skill = ["CSS", "Sass/SCSS", "Tailwind CSS"]
+
+[[profiles.requirements]]
+label = "JavaScript/TypeScript"
+any_skill = ["JavaScript", "TypeScript"]
+
+[[profiles.requirements]]
+label = "a framework (React/Vue/Angular...)"
+any_skill = ["React", "Next.js", "Vue", "Nuxt", "Angular", "Svelte", "Solid", "Remix", "Astro", "Preact"]
+
+[[profiles.requirements]]
+label = "frontend testing tools"
+any_skill = ["Jest", "Vitest", "React Testing Library", "Cypress", "Playwright", "Selenium", "Mocha/Chai", "Enzyme"]
+
+# ---------------------------------------------------------------------------
+[[profiles]]
+name = "backend"
+display_name = "Backend"
+tracked_skills = [
+    "Rust", "Go", "Python", "Java", "Kotlin", "Node.js", "C#/.NET", "C/C++", "PHP", "Ruby",
+    "PostgreSQL", "MySQL", "MongoDB", "Redis", "SQL", "Kafka",
+    "Docker", "Kubernetes", "AWS", "Azure", "GCP", "REST APIs", "GraphQL", "CI/CD",
+]
+
+[[profiles.requirements]]
+label = "a backend language"
+any_skill = ["Rust", "Go", "Python", "Java", "Kotlin", "Node.js", "C#/.NET", "C/C++", "PHP", "Ruby"]
+
+[[profiles.requirements]]
+label = "a database/storage technology"
+any_skill = ["SQL", "PostgreSQL", "MySQL", "MongoDB", "Redis", "Elasticsearch"]
+
+[[profiles.requirements]]
+label = "API experience (REST/GraphQL)"
+any_skill = ["REST APIs", "GraphQL", "WebSockets", "Microservices"]
+
+[[profiles.requirements]]
+label = "cloud or containerization (Docker/AWS/GCP/Azure)"
+any_skill = ["Docker", "Kubernetes", "AWS", "Azure", "GCP", "CI/CD"]
+
+# ---------------------------------------------------------------------------
+[[profiles]]
+name = "data"
+display_name = "Data"
+tracked_skills = [
+    "Python", "SQL", "PostgreSQL", "Spark", "Kafka", "Machine Learning",
+    "Deep Learning", "TensorFlow", "PyTorch", "NLP", "LLMs", "Data Analytics & BI",
+]
+
+[[profiles.requirements]]
+label = "SQL"
+any_skill = ["SQL", "PostgreSQL", "MySQL"]
+
+[[profiles.requirements]]
+label = "Python"
+any_skill = ["Python"]
+
+[[profiles.requirements]]
+label = "analytics, ML, or data pipeline tools"
+any_skill = ["Spark", "Kafka", "Machine Learning", "Deep Learning", "TensorFlow", "PyTorch", "Data Analytics & BI"]
+
+# ---------------------------------------------------------------------------
+[[profiles]]
+name = "devops"
+display_name = "DevOps"
+tracked_skills = [
+    "AWS", "Azure", "GCP", "Docker", "Kubernetes", "Terraform", "CI/CD", "Linux", "Git", "Security & Compliance",
+]
+
+[[profiles.requirements]]
+label = "a cloud provider (AWS/Azure/GCP)"
+any_skill = ["AWS", "Azure", "GCP"]
+
+[[profiles.requirements]]
+label = "containers or orchestration (Docker/Kubernetes)"
+any_skill = ["Docker", "Kubernetes"]
+
+[[profiles.requirements]]
+label = "CI/CD or Infrastructure as Code"
+any_skill = ["CI/CD", "Terraform"]
+
+[[profiles.requirements]]
+label = "Linux/Unix"
+any_skill = ["Linux"]

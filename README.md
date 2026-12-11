@@ -4,8 +4,9 @@ A Rust command-line tool that inspects a PDF and shows what an Applicant Trackin
 
 ## Features
 
-- **Primary extraction with PDFium** (the engine behind Chromium's PDF viewer), with a `lopdf` and `pdf-extract` fallback
-- **Per-page extraction** with word, line, and short-line statistics
+- **Primary extraction with PDFium** (the engine behind Chromium's PDF viewer), with `lopdf` and `pdf-extract` fallbacks (PDFium runs first without being gated behind `lopdf`)
+- **Geometric layout analysis** via PDFium bounding boxes: detects true multi-column layouts, reading-order jumps, and tiny text segments (falling back to short-line ratios only when bounding boxes are unavailable)
+- **Per-page extraction** with word, line, short-line, image, and column statistics
 - **Scoring out of 100** across six categories:
   - Text extractability (30)
   - Layout and reading order (20)
@@ -14,10 +15,10 @@ A Rust command-line tool that inspects a PDF and shows what an Applicant Trackin
   - Dates (10)
   - Content and length (10)
 - **Contact parsing**: name, email, phone, LinkedIn, GitHub, and URLs
-- **Skill detection** from a built-in taxonomy, grouped by category, with frontend-specific gap advice
-- **Job description comparison** (`--job`): skill overlap, missing skills, and frequent missing keywords
-- **Findings** that flag suspicious layouts, odd glyphs (icon fonts or custom bullets), and missing sections
-- **JSON export** of the full analysis
+- **Role-agnostic skill detection** from a data-driven TOML taxonomy (`data/skills.toml`), overridable via `--skills-file`, plus optional role coverage profiles (`--profile general|frontend|backend|data|devops`)
+- **Job description comparison** (`--job`): skill overlap, missing skills, and frequent non-skill missing keywords
+- **Findings** that flag multi-column layouts, reading-order jumps, odd glyphs (icon fonts or custom bullets), and missing sections
+- **JSON export** of the full analysis and library API (`ats_inspector`)
 
 ## Requirements
 
@@ -57,6 +58,13 @@ cargo run -- resume.pdf --previews
 
 # Compare against a job description
 cargo run -- resume.pdf --job posting.txt
+
+# Enable optional role-specific skill-gap advice or load a custom TOML taxonomy
+cargo run -- resume.pdf --profile backend
+cargo run -- resume.pdf --skills-file custom-skills.toml
+
+# Disable ANSI colors (also respects NO_COLOR)
+cargo run -- resume.pdf --no-color
 
 # Export the full analysis as JSON (to a file or to stdout)
 cargo run -- resume.pdf --json out.json
@@ -105,7 +113,7 @@ Finally generate samples with `python3 make_samples.py`, three files (low_score.
 ## Limitations
 
 - Scoring is heuristic. It approximates common ATS behavior but does not replicate any specific vendor's parser.
-- Multi-column layouts are detected from short-line ratios, not from true layout analysis.
+- When PDFium is unavailable and the `lopdf`/`pdf-extract` fallback is used, multi-column detection falls back to short-line ratios rather than bounding-box geometry.
 - Scanned PDFs without a text layer will score as having no extractable text.
 
 ## License

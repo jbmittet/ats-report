@@ -1,0 +1,593 @@
+# Default role-agnostic skill taxonomy for ats-inspector.
+# Override at runtime with `--skills-file path/to/custom.toml`.
+
+[[categories]]
+name = "Web & UI"
+
+[[categories.skills]]
+name = "HTML"
+aliases = ["html5", "html"]
+
+[[categories.skills]]
+name = "CSS"
+aliases = ["css3", "css"]
+
+[[categories.skills]]
+name = "Sass/SCSS"
+aliases = ["sass", "scss"]
+
+[[categories.skills]]
+name = "Less"
+aliases = ["less.js"]
+ambiguous = ["less.js"]
+
+[[categories.skills]]
+name = "Tailwind CSS"
+aliases = ["tailwind", "tailwindcss", "tailwind css"]
+
+[[categories.skills]]
+name = "Bootstrap"
+aliases = ["bootstrap"]
+
+[[categories.skills]]
+name = "Material UI"
+aliases = ["material ui", "material-ui", "mui"]
+ambiguous = ["mui"]
+
+[[categories.skills]]
+name = "Chakra UI"
+aliases = ["chakra ui", "chakra-ui"]
+
+[[categories.skills]]
+name = "Ant Design"
+aliases = ["ant design", "antd"]
+
+[[categories.skills]]
+name = "Styled Components"
+aliases = ["styled-components", "styled components", "emotion"]
+
+[[categories.skills]]
+name = "CSS Modules"
+aliases = ["css modules", "css-modules"]
+
+[[categories.skills]]
+name = "shadcn/ui"
+aliases = ["shadcn", "shadcn/ui", "radix ui", "radix-ui"]
+
+[[categories.skills]]
+name = "Responsive Design"
+aliases = ["responsive design", "responsive web design", "mobile-first", "mobile first"]
+
+[[categories.skills]]
+name = "Flexbox/Grid"
+aliases = ["flexbox", "css grid"]
+
+[[categories.skills]]
+name = "Figma"
+aliases = ["figma"]
+
+[[categories.skills]]
+name = "Storybook"
+aliases = ["storybook"]
+
+[[categories.skills]]
+name = "Design Systems"
+aliases = ["design system", "design systems", "component library", "component libraries"]
+
+[[categories.skills]]
+name = "React"
+aliases = ["react", "reactjs", "react.js"]
+
+[[categories.skills]]
+name = "Next.js"
+aliases = ["next.js", "nextjs", "next js"]
+alias_tip = true
+
+[[categories.skills]]
+name = "Vue"
+aliases = ["vue", "vuejs", "vue.js", "vue 3"]
+
+[[categories.skills]]
+name = "Nuxt"
+aliases = ["nuxt", "nuxt.js", "nuxtjs"]
+
+[[categories.skills]]
+name = "Angular"
+aliases = ["angular", "angularjs", "angular.js"]
+
+[[categories.skills]]
+name = "Svelte"
+aliases = ["svelte", "sveltekit"]
+
+[[categories.skills]]
+name = "Solid"
+aliases = ["solidjs", "solid.js", "solid"]
+ambiguous = ["solid"]
+
+[[categories.skills]]
+name = "Remix"
+aliases = ["remix"]
+ambiguous = ["remix"]
+
+[[categories.skills]]
+name = "Gatsby"
+aliases = ["gatsby", "gatsbyjs"]
+
+[[categories.skills]]
+name = "jQuery"
+aliases = ["jquery"]
+
+[[categories.skills]]
+name = "Backbone"
+aliases = ["backbone.js", "backbonejs"]
+
+[[categories.skills]]
+name = "Ember"
+aliases = ["ember.js", "emberjs", "ember"]
+ambiguous = ["ember"]
+
+[[categories.skills]]
+name = "Astro"
+aliases = ["astro"]
+ambiguous = ["astro"]
+
+[[categories.skills]]
+name = "Preact"
+aliases = ["preact"]
+
+[[categories.skills]]
+name = "Lit"
+aliases = ["lit-element", "lit html"]
+ambiguous = ["lit html"]
+
+[[categories.skills]]
+name = "Redux"
+aliases = ["redux", "redux toolkit", "rtk"]
+
+[[categories.skills]]
+name = "Zustand"
+aliases = ["zustand"]
+
+[[categories.skills]]
+name = "MobX"
+aliases = ["mobx"]
+
+[[categories.skills]]
+name = "Recoil"
+aliases = ["recoil"]
+
+[[categories.skills]]
+name = "Pinia/Vuex"
+aliases = ["pinia", "vuex"]
+
+[[categories.skills]]
+name = "NgRx/RxJS"
+aliases = ["ngrx", "rxjs"]
+
+[[categories.skills]]
+name = "React Query"
+aliases = ["react query", "tanstack query", "react-query", "swr"]
+ambiguous = ["swr"]
+
+[[categories.skills]]
+name = "Apollo"
+aliases = ["apollo client", "apollo"]
+
+[[categories.skills]]
+name = "GraphQL"
+aliases = ["graphql"]
+
+[[categories.skills]]
+name = "REST APIs"
+aliases = ["rest", "restful", "rest api", "rest apis"]
+ambiguous = ["rest"]
+
+[[categories.skills]]
+name = "WebSockets"
+aliases = ["websocket", "websockets", "socket.io"]
+
+[[categories.skills]]
+name = "Webpack"
+aliases = ["webpack"]
+
+[[categories.skills]]
+name = "Vite"
+aliases = ["vite"]
+
+[[categories.skills]]
+name = "Babel"
+aliases = ["babel"]
+ambiguous = ["babel"]
+
+[[categories.skills]]
+name = "Rollup"
+aliases = ["rollup"]
+ambiguous = ["rollup"]
+
+[[categories.skills]]
+name = "esbuild"
+aliases = ["esbuild"]
+
+[[categories.skills]]
+name = "Turbopack"
+aliases = ["turbopack"]
+
+[[categories.skills]]
+name = "npm/yarn/pnpm"
+aliases = ["npm", "yarn", "pnpm"]
+
+[[categories.skills]]
+name = "ESLint/Prettier"
+aliases = ["eslint", "prettier"]
+
+[[categories.skills]]
+name = "Monorepo"
+aliases = ["monorepo", "turborepo", "nx", "lerna"]
+ambiguous = ["nx"]
+
+[[categories.skills]]
+name = "Micro-frontends"
+aliases = ["micro-frontend", "micro-frontends", "microfrontend", "microfrontends", "module federation"]
+
+[[categories.skills]]
+name = "Accessibility"
+aliases = ["accessibility", "a11y", "wcag", "aria", "section 508"]
+ambiguous = ["aria"]
+
+[[categories.skills]]
+name = "Performance"
+aliases = ["web performance", "core web vitals", "lighthouse", "lazy loading", "code splitting"]
+
+[[categories.skills]]
+name = "SEO"
+aliases = ["seo", "search engine optimization"]
+
+[[categories.skills]]
+name = "SSR/SSG"
+aliases = ["ssr", "ssg", "server-side rendering", "server side rendering", "static site generation", "isr"]
+
+[[categories.skills]]
+name = "PWA"
+aliases = ["pwa", "progressive web app", "progressive web apps", "service worker", "service workers"]
+
+[[categories.skills]]
+name = "Web Components"
+aliases = ["web components", "shadow dom", "custom elements"]
+
+[[categories.skills]]
+name = "Cross-browser"
+aliases = ["cross-browser", "cross browser", "browser compatibility"]
+
+[[categories.skills]]
+name = "i18n/l10n"
+aliases = ["i18n", "l10n", "internationalization", "localization"]
+
+[[categories.skills]]
+name = "Three.js/WebGL"
+aliases = ["three.js", "threejs", "webgl", "canvas api", "d3.js", "d3"]
+ambiguous = ["d3"]
+
+[[categories.skills]]
+name = "Animation"
+aliases = ["framer motion", "gsap", "css animations", "lottie"]
+
+[[categories.skills]]
+name = "React Native"
+aliases = ["react native"]
+
+[[categories.skills]]
+name = "Electron"
+aliases = ["electron"]
+
+# ---------------------------------------------------------------------------
+[[categories]]
+name = "Programming Languages"
+
+[[categories.skills]]
+name = "JavaScript"
+aliases = ["javascript", "js", "es6", "es2015", "ecmascript"]
+ambiguous = ["js"]
+
+[[categories.skills]]
+name = "TypeScript"
+aliases = ["typescript", "ts"]
+ambiguous = ["ts"]
+
+[[categories.skills]]
+name = "Python"
+aliases = ["python"]
+
+[[categories.skills]]
+name = "Java"
+aliases = ["java"]
+
+[[categories.skills]]
+name = "Kotlin"
+aliases = ["kotlin"]
+
+[[categories.skills]]
+name = "Go"
+aliases = ["golang", "go lang", "go"]
+ambiguous = ["go"]
+
+[[categories.skills]]
+name = "Rust"
+aliases = ["rust"]
+
+[[categories.skills]]
+name = "C#/.NET"
+aliases = ["c#", ".net", "dotnet", "asp.net"]
+
+[[categories.skills]]
+name = "C/C++"
+aliases = ["c++", "cpp"]
+
+[[categories.skills]]
+name = "PHP"
+aliases = ["php", "laravel"]
+
+[[categories.skills]]
+name = "Ruby"
+aliases = ["ruby", "ruby on rails", "rails"]
+ambiguous = ["rails"]
+
+[[categories.skills]]
+name = "Swift"
+aliases = ["swift"]
+ambiguous = ["swift"]
+
+[[categories.skills]]
+name = "SQL"
+aliases = ["sql"]
+
+# ---------------------------------------------------------------------------
+[[categories]]
+name = "Backend & Frameworks"
+
+[[categories.skills]]
+name = "Node.js"
+aliases = ["node.js", "nodejs", "node js", "node"]
+ambiguous = ["node"]
+alias_tip = true
+
+[[categories.skills]]
+name = "Express"
+aliases = ["express.js", "expressjs", "express"]
+ambiguous = ["express"]
+
+[[categories.skills]]
+name = "NestJS"
+aliases = ["nestjs", "nest.js"]
+
+[[categories.skills]]
+name = "Django"
+aliases = ["django"]
+
+[[categories.skills]]
+name = "Flask"
+aliases = ["flask"]
+
+[[categories.skills]]
+name = "FastAPI"
+aliases = ["fastapi"]
+
+[[categories.skills]]
+name = "Spring"
+aliases = ["spring boot", "spring"]
+ambiguous = ["spring"]
+
+# ---------------------------------------------------------------------------
+[[categories]]
+name = "Data, Storage & AI"
+
+[[categories.skills]]
+name = "PostgreSQL"
+aliases = ["postgresql", "postgres"]
+alias_tip = true
+
+[[categories.skills]]
+name = "MySQL"
+aliases = ["mysql"]
+
+[[categories.skills]]
+name = "MongoDB"
+aliases = ["mongodb", "mongo"]
+
+[[categories.skills]]
+name = "Redis"
+aliases = ["redis"]
+
+[[categories.skills]]
+name = "Firebase"
+aliases = ["firebase", "firestore"]
+
+[[categories.skills]]
+name = "Elasticsearch"
+aliases = ["elasticsearch", "opensearch"]
+
+[[categories.skills]]
+name = "Kafka"
+aliases = ["kafka"]
+
+[[categories.skills]]
+name = "Spark"
+aliases = ["spark"]
+ambiguous = ["spark"]
+
+[[categories.skills]]
+name = "Machine Learning"
+aliases = ["machine learning", "ml"]
+ambiguous = ["ml"]
+
+[[categories.skills]]
+name = "Deep Learning"
+aliases = ["deep learning"]
+
+[[categories.skills]]
+name = "TensorFlow"
+aliases = ["tensorflow"]
+
+[[categories.skills]]
+name = "PyTorch"
+aliases = ["pytorch"]
+
+[[categories.skills]]
+name = "NLP"
+aliases = ["nlp", "natural language processing"]
+
+[[categories.skills]]
+name = "LLMs"
+aliases = ["llm", "llms", "openai", "langchain"]
+
+[[categories.skills]]
+name = "Data Analytics & BI"
+aliases = ["tableau", "power bi", "looker", "data analysis", "business intelligence", "excel"]
+ambiguous = ["excel"]
+
+# ---------------------------------------------------------------------------
+[[categories]]
+name = "Cloud, DevOps & Security"
+
+[[categories.skills]]
+name = "AWS"
+aliases = ["aws", "amazon web services"]
+alias_tip = true
+
+[[categories.skills]]
+name = "Azure"
+aliases = ["azure"]
+
+[[categories.skills]]
+name = "GCP"
+aliases = ["gcp", "google cloud"]
+alias_tip = true
+
+[[categories.skills]]
+name = "Docker"
+aliases = ["docker"]
+
+[[categories.skills]]
+name = "Kubernetes"
+aliases = ["kubernetes", "k8s"]
+alias_tip = true
+
+[[categories.skills]]
+name = "Terraform"
+aliases = ["terraform"]
+
+[[categories.skills]]
+name = "CI/CD"
+aliases = ["ci/cd", "ci cd", "continuous integration", "github actions", "gitlab ci", "jenkins", "circleci"]
+
+[[categories.skills]]
+name = "Git"
+aliases = ["git", "github", "gitlab", "bitbucket"]
+ambiguous = ["git"]
+
+[[categories.skills]]
+name = "Vercel/Netlify"
+aliases = ["vercel", "netlify", "cloudflare"]
+
+[[categories.skills]]
+name = "Linux"
+aliases = ["linux", "unix"]
+
+[[categories.skills]]
+name = "Microservices"
+aliases = ["microservices", "microservice"]
+
+[[categories.skills]]
+name = "Security & Compliance"
+aliases = ["cybersecurity", "owasp", "soc 2", "iso 27001", "gdpr", "hipaa", "iam"]
+ambiguous = ["iam"]
+
+# ---------------------------------------------------------------------------
+[[categories]]
+name = "Testing & Quality"
+
+[[categories.skills]]
+name = "Jest"
+aliases = ["jest"]
+
+[[categories.skills]]
+name = "Vitest"
+aliases = ["vitest"]
+
+[[categories.skills]]
+name = "React Testing Library"
+aliases = ["react testing library", "testing library", "rtl"]
+ambiguous = ["rtl"]
+
+[[categories.skills]]
+name = "Cypress"
+aliases = ["cypress"]
+
+[[categories.skills]]
+name = "Playwright"
+aliases = ["playwright"]
+
+[[categories.skills]]
+name = "Selenium"
+aliases = ["selenium"]
+
+[[categories.skills]]
+name = "Mocha/Chai"
+aliases = ["mocha", "chai"]
+
+[[categories.skills]]
+name = "Enzyme"
+aliases = ["enzyme"]
+ambiguous = ["enzyme"]
+
+[[categories.skills]]
+name = "TDD"
+aliases = ["tdd", "test-driven", "test driven"]
+
+# ---------------------------------------------------------------------------
+[[categories]]
+name = "Product, Business & Operations"
+
+[[categories.skills]]
+name = "Agile/Scrum"
+aliases = ["agile", "scrum", "kanban"]
+
+[[categories.skills]]
+name = "Jira"
+aliases = ["jira", "confluence"]
+
+[[categories.skills]]
+name = "Project Management"
+aliases = ["project management", "product management", "roadmap", "okrs"]
+
+[[categories.skills]]
+name = "UX/UI"
+aliases = ["ux", "ui/ux", "user experience", "user interface", "usability"]
+ambiguous = ["ux"]
+
+[[categories.skills]]
+name = "Finance & Budgeting"
+aliases = ["financial analysis", "budgeting", "forecasting", "p&l", "accounting"]
+
+[[categories.skills]]
+name = "Sales & CRM"
+aliases = ["salesforce", "hubspot", "crm", "account management", "b2b sales"]
+
+[[categories.skills]]
+name = "Marketing & Growth"
+aliases = ["digital marketing", "content marketing", "google analytics", "sem", "brand strategy"]
+
+# ---------------------------------------------------------------------------
+[[categories]]
+name = "Leadership & Collaboration"
+
+[[categories.skills]]
+name = "Code Review"
+aliases = ["code review", "code reviews", "pull request", "pull requests"]
+
+[[categories.skills]]
+name = "Leadership"
+aliases = ["leadership", "mentoring", "mentorship", "team lead", "tech lead"]
+
+[[categories.skills]]
+name = "Communication"
+aliases = ["communication", "collaboration", "stakeholder"]

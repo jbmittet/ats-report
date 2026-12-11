@@ -1,7 +1,24 @@
-use crate::models::Analysis;
-use crate::regexes::{DATE_RANGE_RE, SPACED_HEADER_RE, WEIRD_GLYPH_RE};
+use crate::metrics::DocumentMetrics;
+use crate::models::{Analysis, PageStatus};
+use crate::profiles::Profile;
+use crate::regexes::DATE_RANGE_RE;
+use crate::skills::{default_taxonomy, Taxonomy};
 
 pub fn run_checks(a: &mut Analysis) {
+    run_checks_with_profile(a, None);
+}
+
+pub fn run_checks_with_profile(a: &mut Analysis, profile: Option<&Profile>) {
+    let metrics = DocumentMetrics::from_analysis(a);
+    run_checks_with_metrics(a, &metrics, default_taxonomy(), profile);
+}
+
+pub fn run_checks_with_metrics(
+    a: &mut Analysis,
+    metrics: &DocumentMetrics,
+    taxonomy: &Taxonomy,
+    profile: Option<&Profile>,
+) {
     // Extractability
     if a.structure.encrypted {
         a.warn("PDF is encrypted/protected; some ATS parsers fail on protected files.");
@@ -20,54 +37,93 @@ pub fn run_checks(a: &mut Analysis) {
     }
 
     // Per-page issues
-    let page_issues: Vec<(usize, String, f32, usize)> = a
+    struct PageIssue {
+        page: usize,
+        status: PageStatus,
+        ratio: f32,
+        glyphs: usize,
+        geom: Option<(usize, usize)>,
+    }
+    let page_issues: Vec<PageIssue> = a
         .pages
         .iter()
-        .filter(|p| p.status != "ok")
-        .map(|p| (p.page, p.status.clone(), p.short_line_ratio, p.weird_glyphs))
+        .filter(|p| p.status != PageStatus::Ok)
+        .map(|p| PageIssue {
+            page: p.page,
+            status: p.status,
+            ratio: p.short_line_ratio,
+            glyphs: p.weird_glyphs,
+            geom: p
+                .layout
+                .as_ref()
+                .map(|l| (l.estimated_columns, l.reading_order_jumps)),
+        })
         .collect();
-    for (page, status, ratio, glyphs) in page_issues {
-        match status.as_str() {
-            "empty" => a.warn(format!("Page {page} yielded (almost) no text.")),
-            _ => a.warn(format!(
-                "Page {page} looks suspicious: {:.0}% very short lines, {} odd glyphs. Possible multi-column/table layout read out of order.",
-                ratio * 100.0,
-                glyphs
-            )),
+    for PageIssue {
+        page,
+        status,
+        ratio,
+        glyphs,
+        geom,
+    } in page_issues
+    {
+        match status {
+            PageStatus::Empty => a.warn(format!("Page {page} yielded (almost) no text.")),
+            PageStatus::Suspicious => {
+                if let Some((cols, jumps)) = geom.filter(|(c, j)| *c >= 2 || *j >= 2) {
+                    a.warn(format!(
+                        "Page {page} looks suspicious: {cols}-column layout detected ({jumps} reading-order jump(s)), {glyphs} odd glyphs. ATS parsers often scramble multi-column/table layouts."
+                    ));
+                } else {
+                    a.warn(format!(
+                        "Page {page} looks suspicious: {:.0}% very short lines, {} odd glyphs. Possible multi-column/table layout read out of order.",
+                        ratio * 100.0,
+                        glyphs
+                    ));
+                }
+            }
+            PageStatus::Ok => {}
         }
     }
 
     // Layout (document-wide)
-    let text = a.full_text.clone();
-    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-    if lines.len() >= 10 {
-        let short = lines
-            .iter()
-            .filter(|l| l.split_whitespace().count() <= 2)
-            .count();
-        let ratio = short as f32 / lines.len() as f32;
-        if ratio > 0.4 {
+    if metrics.has_geometric_layout {
+        if metrics.multi_column_pages > 0 {
             a.warn(format!(
-                "{:.0}% of lines have 2 words or fewer: suggests multi-column/table layout being read out of order.",
-                ratio * 100.0
+                "Multi-column layout detected on {} page(s) via PDF geometry; ATS parsers may interleave columns out of order.",
+                metrics.multi_column_pages
             ));
         }
-    }
-
-    let spaced = lines
-        .iter()
-        .filter(|l| SPACED_HEADER_RE.is_match(l.trim()))
-        .count();
-    if spaced > 0 {
+        if metrics.total_reading_order_jumps >= 2 {
+            a.warn(format!(
+                "{} upward reading-order jump(s) detected across text blocks; extracted text order may not match visual order.",
+                metrics.total_reading_order_jumps
+            ));
+        }
+        if metrics.total_tiny_text_segments > 0 {
+            a.warn(format!(
+                "{} tiny text segment(s) (< 5pt) detected; avoid microscopic or hidden text.",
+                metrics.total_tiny_text_segments
+            ));
+        }
+    } else if metrics.non_empty_lines >= 10 && metrics.short_line_ratio > 0.4 {
         a.warn(format!(
-            "{spaced} letter-spaced header(s) detected (e.g. 'E X P E R I E N C E'). ATS won't recognize these as section titles."
+            "{:.0}% of lines have 2 words or fewer: suggests multi-column/table layout being read out of order.",
+            metrics.short_line_ratio * 100.0
         ));
     }
 
-    let glyphs = WEIRD_GLYPH_RE.find_iter(&a.full_text).count();
-    if glyphs > 5 {
+    if metrics.spaced_header_count > 0 {
         a.warn(format!(
-            "{glyphs} private-use/unknown glyphs found (icon fonts or failed decoding). They appear as garbage to an ATS."
+            "{} letter-spaced header(s) detected (e.g. 'E X P E R I E N C E'). ATS won't recognize these as section titles.",
+            metrics.spaced_header_count
+        ));
+    }
+
+    if metrics.weird_glyph_count > 5 {
+        a.warn(format!(
+            "{} private-use/unknown glyphs found (icon fonts or failed decoding). They appear as garbage to an ATS.",
+            metrics.weird_glyph_count
         ));
     }
 
@@ -116,66 +172,63 @@ pub fn run_checks(a: &mut Analysis) {
         ));
     }
 
-    // Frontend-specific advice
-    check_frontend_coverage(a);
+    // Role-agnostic literal-matching alias tip (for any skill configured with `alias_tip = true`
+    // where only a single spelling appears in the resume).
+    check_literal_alias_tips(a, taxonomy);
+
+    // Optional role-specific profile coverage advice (opt-in via `--profile <name>`).
+    if let Some(prof) = profile {
+        check_profile_coverage(a, prof);
+    }
 }
 
-fn check_frontend_coverage(a: &mut Analysis) {
-    let fe_total = a.skills.frontend_count;
-    if fe_total == 0 {
-        return; // not a frontend resume; stay quiet
-    }
-
-    let has_cat = |cat: &str| a.skills.categories.iter().any(|c| c.category == cat);
-    let has_skill = |name: &str| a.skills.all.iter().any(|s| s == name);
-
-    let mut gaps = vec![];
-    if !has_skill("HTML") {
-        gaps.push("HTML");
-    }
-    if !(has_skill("CSS") || has_skill("Sass/SCSS") || has_skill("Tailwind CSS")) {
-        gaps.push("CSS/styling");
-    }
-    if !(has_skill("JavaScript") || has_skill("TypeScript")) {
-        gaps.push("JavaScript/TypeScript");
-    }
-    if !has_cat("Frontend: Frameworks & Libraries") {
-        gaps.push("a framework (React/Vue/Angular...)");
-    }
-    if !has_cat("Frontend: Testing") {
-        gaps.push("frontend testing tools");
-    }
-
-    let gap_msg = if gaps.is_empty() {
-        None
-    } else {
-        Some(format!(
-            "Frontend profile detected ({fe_total} FE skills) but no mention of: {}. ATS keyword filters often look for these explicitly.",
-            gaps.join(", ")
-        ))
-    };
-
+fn check_literal_alias_tips(a: &mut Analysis, taxonomy: &Taxonomy) {
     let aliased: Vec<String> = a
         .skills
         .categories
         .iter()
         .flat_map(|c| c.skills.iter())
-        .filter(|h| {
-            matches!(
-                h.name.as_str(),
-                "React" | "Vue" | "Next.js" | "Node.js" | "Angular"
-            ) && h.matched_as.contains("js")
-        })
+        .filter(|h| taxonomy.has_alias_tip(&h.name) && h.matched_aliases.len() <= 1)
         .map(|h| h.name.clone())
         .collect();
 
-    if let Some(m) = gap_msg {
-        a.info(m);
-    }
     if !aliased.is_empty() {
         a.info(format!(
-            "Tip: ATS matching is literal. Consider listing both spellings once (e.g. 'React / React.js', 'Next.js / NextJS') for: {}.",
+            "Tip: ATS matching is literal. Consider listing both spellings once (e.g. 'Kubernetes / K8s', 'Next.js / NextJS') for: {}.",
             aliased.join(", ")
+        ));
+    }
+}
+
+fn check_profile_coverage(a: &mut Analysis, profile: &Profile) {
+    let matched_in_profile: usize = a
+        .skills
+        .categories
+        .iter()
+        .flat_map(|c| c.skills.iter())
+        .filter(|h| profile.matches_skill(&h.name))
+        .count();
+
+    let mut gaps = Vec::new();
+    for req in &profile.requirements {
+        let satisfied_by_skill = req
+            .any_skill
+            .iter()
+            .any(|s| a.skills.all.iter().any(|found| found == s));
+        let satisfied_by_cat = req
+            .any_category
+            .iter()
+            .any(|cat| a.skills.categories.iter().any(|c| c.category == *cat));
+        if !(satisfied_by_skill || satisfied_by_cat) {
+            gaps.push(req.label.as_str());
+        }
+    }
+
+    if !gaps.is_empty() {
+        a.info(format!(
+            "{} profile detected ({matched_in_profile} matching skills) but no mention of: {}. ATS keyword filters often look for these explicitly.",
+            profile.display_name,
+            gaps.join(", ")
         ));
     }
 }
@@ -190,11 +243,16 @@ pub fn extract_date_ranges(text: &str) -> Vec<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::{Contact, PageInfo, Structure};
+    use crate::models::{Contact, PageInfo, PageLayout, Structure};
     use crate::sections::detect_sections;
     use crate::skills::detect_skills;
 
     fn page(status: &str) -> PageInfo {
+        let status = match status {
+            "empty" => PageStatus::Empty,
+            "suspicious" => PageStatus::Suspicious,
+            _ => PageStatus::Ok,
+        };
         PageInfo {
             page: 1,
             words: 50,
@@ -202,7 +260,8 @@ mod tests {
             short_line_ratio: 0.1,
             weird_glyphs: 0,
             images: 0,
-            status: status.into(),
+            status,
+            layout: None,
             text: String::new(),
         }
     }
@@ -320,6 +379,22 @@ mod tests {
     }
 
     #[test]
+    fn geometric_multi_column_and_tiny_text_warn() {
+        let mut a = clean();
+        let mut p = page("ok");
+        p.layout = Some(PageLayout {
+            estimated_columns: 2,
+            reading_order_jumps: 3,
+            tiny_text_segments: 2,
+        });
+        a.pages = vec![p];
+        let a = checked(a);
+        assert!(has(&a, "Multi-column layout detected"));
+        assert!(has(&a, "reading-order jump(s)"));
+        assert!(has(&a, "tiny text segment(s)"));
+    }
+
+    #[test]
     fn letter_spaced_headers_warn() {
         let mut a = clean();
         a.full_text = "E X P E R I E N C E\nsome text\n".into();
@@ -381,10 +456,19 @@ mod tests {
     }
 
     #[test]
-    fn frontend_profiles_get_gap_advice() {
+    fn default_checks_are_role_agnostic() {
         let mut a = clean();
         a.skills = detect_skills("Skills: React, JavaScript, CSS");
         let a = checked(a);
+        assert!(!has(&a, "Frontend profile detected"));
+    }
+
+    #[test]
+    fn frontend_profiles_get_gap_advice() {
+        let mut a = clean();
+        a.skills = detect_skills("Skills: React, JavaScript, CSS");
+        let profile = Profile::named("frontend").expect("frontend profile");
+        run_checks_with_profile(&mut a, Some(&profile));
         assert!(has(&a, "Frontend profile detected"));
         assert!(has(&a, "HTML"));
         assert!(has(&a, "frontend testing tools"));
@@ -396,6 +480,14 @@ mod tests {
         a.skills = detect_skills("Skills: Next.js, React, Jest");
         let a = checked(a);
         assert!(has(&a, "Consider listing both spellings"));
+    }
+
+    #[test]
+    fn listing_both_spellings_suppresses_literal_matching_tip() {
+        let mut a = clean();
+        a.skills = detect_skills("Skills: Next.js / NextJS, Jest");
+        let a = checked(a);
+        assert!(!has(&a, "Consider listing both spellings"));
     }
 
     #[test]

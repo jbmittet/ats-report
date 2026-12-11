@@ -86,6 +86,23 @@ impl TempPdf {
         Self::from_pages(&[TINY_RESUME])
     }
 
+    /// Generates a real 2-column PDF with distinct left & right X-columns sharing Y coordinates.
+    pub fn two_column() -> Self {
+        let path = unique_path("pdf");
+        std::fs::write(&path, two_column_pdf()).expect("write two-column temp pdf");
+        Self { path }
+    }
+
+    /// Generates a 1-page PDF with no text operators at all.
+    pub fn empty_text() -> Self {
+        Self::from_pages(&[&[]])
+    }
+
+    /// Generates a 2-page PDF where page 1 is a normal resume and page 2 is blank.
+    pub fn multi_page_with_blank() -> Self {
+        Self::from_pages(&[SAMPLE_RESUME, &[]])
+    }
+
     pub fn path(&self) -> &Path {
         &self.path
     }
@@ -185,5 +202,85 @@ pub fn text_pdf(pages: &[&[&str]]) -> Vec<u8> {
         .as_bytes(),
     );
 
+    out
+}
+
+/// Builds a real 1-page PDF with two distinct vertical columns sharing Y coordinates.
+pub fn two_column_pdf() -> Vec<u8> {
+    let left_col = [
+        "Jane Doe",
+        "jane@example.com",
+        "+1 555 010-9999",
+        "SKILLS",
+        "Rust, Python, Go",
+        "Docker, Kubernetes",
+        "PostgreSQL, Redis",
+        "AWS, Terraform",
+    ];
+    let right_col = [
+        "EXPERIENCE",
+        "Senior Engineer at Acme Corp",
+        "Jan 2020 - Present",
+        "Led migration of backend services",
+        "Improved latency across endpoints",
+        "EDUCATION",
+        "BSc Computer Science",
+        "Sept 2014 - Jun 2017",
+    ];
+
+    let mut content = String::new();
+    for (i, line) in left_col.iter().enumerate() {
+        let y = 740 - 20 * i as i32;
+        content.push_str(&format!(
+            "BT /F1 11 Tf 40 {y} Td ({}) Tj ET\n",
+            escape_pdf_string(line)
+        ));
+    }
+    for (i, line) in right_col.iter().enumerate() {
+        let y = 740 - 20 * i as i32;
+        content.push_str(&format!(
+            "BT /F1 11 Tf 260 {y} Td ({}) Tj ET\n",
+            escape_pdf_string(line)
+        ));
+    }
+
+    let objects: Vec<(u32, Vec<u8>)> = vec![
+        (1, b"<< /Type /Catalog /Pages 2 0 R >>".to_vec()),
+        (2, b"<< /Type /Pages /Kids [4 0 R ] /Count 1 >>".to_vec()),
+        (
+            3,
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>".to_vec(),
+        ),
+        (
+            4,
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents 5 0 R >>".to_vec(),
+        ),
+        (
+            5,
+            {
+                let mut stream = format!("<< /Length {} >>\nstream\n", content.len()).into_bytes();
+                stream.extend_from_slice(content.as_bytes());
+                stream.extend_from_slice(b"endstream");
+                stream
+            },
+        ),
+    ];
+
+    let mut out = b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n".to_vec();
+    let mut offsets = Vec::new();
+    for (id, body) in &objects {
+        offsets.push((*id, out.len()));
+        out.extend_from_slice(format!("{id} 0 obj\n").as_bytes());
+        out.extend_from_slice(body);
+        out.extend_from_slice(b"\nendobj\n");
+    }
+    let startxref = out.len();
+    out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
+    for (_, offset) in &offsets {
+        out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
+    }
+    out.extend_from_slice(
+        format!("trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n{startxref}\n%%EOF\n").as_bytes(),
+    );
     out
 }

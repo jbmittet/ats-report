@@ -7,8 +7,11 @@ const SECTIONS: &[(&str, &[&str])] = &[
         &[
             "summary",
             "professional summary",
+            "executive summary",
             "profile",
+            "professional profile",
             "objective",
+            "career objective",
             "about me",
             "about",
         ],
@@ -20,8 +23,10 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "work experience",
             "professional experience",
             "employment history",
+            "career history",
             "work history",
             "employment",
+            "relevant experience",
         ],
     ),
     (
@@ -44,7 +49,9 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "skills",
             "technical skills",
             "core competencies",
+            "competencies",
             "key skills",
+            "skills & competencies",
             "technologies",
             "tech stack",
         ],
@@ -55,6 +62,7 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "projects",
             "personal projects",
             "selected projects",
+            "key projects",
             "side projects",
         ],
     ),
@@ -65,17 +73,31 @@ const SECTIONS: &[(&str, &[&str])] = &[
             "certificates",
             "licenses",
             "licenses & certifications",
+            "licenses and certifications",
+            "credentials",
         ],
     ),
     ("Languages", &["languages"]),
 ];
 
+fn is_decorative(c: char) -> bool {
+    matches!(
+        c,
+        ':' | '-' | '–' | '—' | '•' | '·' | '▪' | '■' | '●' | '|' | '*' | '_' | '═' | '─'
+    )
+}
+
 /// Returns the canonical section name if the line looks like a section header.
 pub fn detect_section_header(line: &str) -> Option<&'static str> {
-    let clean = line.trim().trim_end_matches(':').trim().to_lowercase();
-    if clean.is_empty() || clean.split_whitespace().count() > 4 {
+    let trimmed = line.trim().trim_matches(is_decorative).trim();
+    if trimmed.is_empty() {
         return None;
     }
+    let words: Vec<&str> = trimmed.split_whitespace().collect();
+    if words.is_empty() || words.len() > 4 {
+        return None;
+    }
+    let clean = words.join(" ").to_lowercase();
     for (name, aliases) in SECTIONS {
         if aliases.iter().any(|a| *a == clean) {
             return Some(name);
@@ -138,6 +160,19 @@ mod tests {
         assert_eq!(
             detect_section_header("Licenses & Certifications"),
             Some("Certifications")
+        );
+    }
+
+    #[test]
+    fn detects_decorated_and_multi_space_headers() {
+        assert_eq!(detect_section_header("— EXPERIENCE —"), Some("Experience"));
+        assert_eq!(
+            detect_section_header("■ WORK   HISTORY"),
+            Some("Experience")
+        );
+        assert_eq!(
+            detect_section_header("• Core   Competencies:"),
+            Some("Skills")
         );
     }
 

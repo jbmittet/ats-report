@@ -1,335 +1,280 @@
+use aho_corasick::{AhoCorasick, AhoCorasickBuilder, MatchKind};
+use serde::Deserialize;
+use std::collections::{HashMap, HashSet};
+use std::sync::LazyLock;
+
 use crate::models::{SkillCategory, SkillHit, SkillsReport};
+use crate::regexes::{GITHUB_RE, LINKEDIN_RE, URL_RE};
 
-pub type SkillDef = (
-    &'static str,
-    &'static [(&'static str, &'static [&'static str])],
-);
+const DEFAULT_SKILLS_TOML: &str = include_str!("../data/skills.toml");
 
-pub const SKILL_TAXONOMY: &[SkillDef] = &[
-    (
-        "Frontend: Languages & Markup",
-        &[
-            ("HTML", &["html5", "html"]),
-            ("CSS", &["css3", "css"]),
-            (
-                "JavaScript",
-                &["javascript", "js", "es6", "es2015", "ecmascript"],
-            ),
-            ("TypeScript", &["typescript", "ts"]),
-        ],
-    ),
-    (
-        "Frontend: Frameworks & Libraries",
-        &[
-            ("React", &["react", "reactjs", "react.js"]),
-            ("Next.js", &["next.js", "nextjs", "next js"]),
-            ("Vue", &["vue", "vuejs", "vue.js", "vue 3"]),
-            ("Nuxt", &["nuxt", "nuxt.js", "nuxtjs"]),
-            ("Angular", &["angular", "angularjs", "angular.js"]),
-            ("Svelte", &["svelte", "sveltekit"]),
-            ("Solid", &["solidjs", "solid.js"]),
-            ("Remix", &["remix"]),
-            ("Gatsby", &["gatsby", "gatsbyjs"]),
-            ("jQuery", &["jquery"]),
-            ("Backbone", &["backbone.js", "backbonejs"]),
-            ("Ember", &["ember.js", "emberjs"]),
-            ("Astro", &["astro"]),
-            ("Preact", &["preact"]),
-            ("Lit", &["lit-element", "lit html"]),
-        ],
-    ),
-    (
-        "Frontend: Styling & UI",
-        &[
-            ("Sass/SCSS", &["sass", "scss"]),
-            ("Less", &["less.js"]),
-            ("Tailwind CSS", &["tailwind", "tailwindcss", "tailwind css"]),
-            ("Bootstrap", &["bootstrap"]),
-            ("Material UI", &["material ui", "material-ui", "mui"]),
-            ("Chakra UI", &["chakra ui", "chakra-ui"]),
-            ("Ant Design", &["ant design", "antd"]),
-            (
-                "Styled Components",
-                &["styled-components", "styled components", "emotion"],
-            ),
-            ("CSS Modules", &["css modules", "css-modules"]),
-            (
-                "shadcn/ui",
-                &["shadcn", "shadcn/ui", "radix ui", "radix-ui"],
-            ),
-            (
-                "Responsive Design",
-                &[
-                    "responsive design",
-                    "responsive web design",
-                    "mobile-first",
-                    "mobile first",
-                ],
-            ),
-            ("Flexbox/Grid", &["flexbox", "css grid"]),
-            ("Figma", &["figma"]),
-            ("Storybook", &["storybook"]),
-            (
-                "Design Systems",
-                &[
-                    "design system",
-                    "design systems",
-                    "component library",
-                    "component libraries",
-                ],
-            ),
-        ],
-    ),
-    (
-        "Frontend: State & Data Fetching",
-        &[
-            ("Redux", &["redux", "redux toolkit", "rtk"]),
-            ("Zustand", &["zustand"]),
-            ("MobX", &["mobx"]),
-            ("Recoil", &["recoil"]),
-            ("Pinia/Vuex", &["pinia", "vuex"]),
-            ("NgRx/RxJS", &["ngrx", "rxjs"]),
-            (
-                "React Query",
-                &["react query", "tanstack query", "react-query", "swr"],
-            ),
-            ("Apollo", &["apollo client", "apollo"]),
-            ("GraphQL", &["graphql"]),
-            ("REST APIs", &["rest", "restful", "rest api", "rest apis"]),
-            ("WebSockets", &["websocket", "websockets", "socket.io"]),
-        ],
-    ),
-    (
-        "Frontend: Tooling & Build",
-        &[
-            ("Webpack", &["webpack"]),
-            ("Vite", &["vite"]),
-            ("Babel", &["babel"]),
-            ("Rollup", &["rollup"]),
-            ("esbuild", &["esbuild"]),
-            ("Turbopack", &["turbopack"]),
-            ("npm/yarn/pnpm", &["npm", "yarn", "pnpm"]),
-            ("ESLint/Prettier", &["eslint", "prettier"]),
-            ("Monorepo", &["monorepo", "turborepo", "nx", "lerna"]),
-            (
-                "Micro-frontends",
-                &[
-                    "micro-frontend",
-                    "micro-frontends",
-                    "microfrontend",
-                    "microfrontends",
-                    "module federation",
-                ],
-            ),
-        ],
-    ),
-    (
-        "Frontend: Testing",
-        &[
-            ("Jest", &["jest"]),
-            ("Vitest", &["vitest"]),
-            (
-                "React Testing Library",
-                &["react testing library", "testing library", "rtl"],
-            ),
-            ("Cypress", &["cypress"]),
-            ("Playwright", &["playwright"]),
-            ("Selenium", &["selenium"]),
-            ("Mocha/Chai", &["mocha", "chai"]),
-            ("Enzyme", &["enzyme"]),
-        ],
-    ),
-    (
-        "Frontend: Web Platform & Quality",
-        &[
-            (
-                "Accessibility",
-                &["accessibility", "a11y", "wcag", "aria", "section 508"],
-            ),
-            (
-                "Performance",
-                &[
-                    "web performance",
-                    "core web vitals",
-                    "lighthouse",
-                    "lazy loading",
-                    "code splitting",
-                ],
-            ),
-            ("SEO", &["seo", "search engine optimization"]),
-            (
-                "SSR/SSG",
-                &[
-                    "ssr",
-                    "ssg",
-                    "server-side rendering",
-                    "server side rendering",
-                    "static site generation",
-                    "isr",
-                ],
-            ),
-            (
-                "PWA",
-                &[
-                    "pwa",
-                    "progressive web app",
-                    "progressive web apps",
-                    "service worker",
-                    "service workers",
-                ],
-            ),
-            (
-                "Web Components",
-                &["web components", "shadow dom", "custom elements"],
-            ),
-            (
-                "Cross-browser",
-                &["cross-browser", "cross browser", "browser compatibility"],
-            ),
-            (
-                "i18n/l10n",
-                &["i18n", "l10n", "internationalization", "localization"],
-            ),
-            (
-                "Three.js/WebGL",
-                &["three.js", "threejs", "webgl", "canvas api", "d3.js", "d3"],
-            ),
-            (
-                "Animation",
-                &["framer motion", "gsap", "css animations", "lottie"],
-            ),
-            ("React Native", &["react native"]),
-            ("Electron", &["electron"]),
-        ],
-    ),
-    (
-        "Backend & Languages",
-        &[
-            ("Node.js", &["node.js", "nodejs", "node js", "node"]),
-            ("Express", &["express.js", "expressjs", "express"]),
-            ("NestJS", &["nestjs", "nest.js"]),
-            ("Python", &["python"]),
-            ("Django", &["django"]),
-            ("Flask", &["flask"]),
-            ("FastAPI", &["fastapi"]),
-            ("Java", &["java"]),
-            ("Spring", &["spring boot", "spring"]),
-            ("Kotlin", &["kotlin"]),
-            ("Go", &["golang", "go lang"]),
-            ("Rust", &["rust"]),
-            ("C#/.NET", &["c#", ".net", "dotnet", "asp.net"]),
-            ("C/C++", &["c++", "cpp"]),
-            ("PHP", &["php", "laravel"]),
-            ("Ruby", &["ruby", "ruby on rails", "rails"]),
-            ("Swift", &["swift"]),
-        ],
-    ),
-    (
-        "Data & Storage",
-        &[
-            ("SQL", &["sql"]),
-            ("PostgreSQL", &["postgresql", "postgres"]),
-            ("MySQL", &["mysql"]),
-            ("MongoDB", &["mongodb", "mongo"]),
-            ("Redis", &["redis"]),
-            ("Firebase", &["firebase", "firestore"]),
-            ("Elasticsearch", &["elasticsearch", "opensearch"]),
-            ("Kafka", &["kafka"]),
-            ("Spark", &["spark"]),
-        ],
-    ),
-    (
-        "Cloud & DevOps",
-        &[
-            ("AWS", &["aws", "amazon web services"]),
-            ("Azure", &["azure"]),
-            ("GCP", &["gcp", "google cloud"]),
-            ("Docker", &["docker"]),
-            ("Kubernetes", &["kubernetes", "k8s"]),
-            ("Terraform", &["terraform"]),
-            (
-                "CI/CD",
-                &[
-                    "ci/cd",
-                    "ci cd",
-                    "continuous integration",
-                    "github actions",
-                    "gitlab ci",
-                    "jenkins",
-                    "circleci",
-                ],
-            ),
-            ("Git", &["git", "github", "gitlab", "bitbucket"]),
-            ("Vercel/Netlify", &["vercel", "netlify", "cloudflare"]),
-            ("Linux", &["linux", "unix"]),
-            ("Microservices", &["microservices", "microservice"]),
-        ],
-    ),
-    (
-        "AI & Data Science",
-        &[
-            ("Machine Learning", &["machine learning", "ml"]),
-            ("Deep Learning", &["deep learning"]),
-            ("TensorFlow", &["tensorflow"]),
-            ("PyTorch", &["pytorch"]),
-            ("NLP", &["nlp", "natural language processing"]),
-            ("LLMs", &["llm", "llms", "openai", "langchain"]),
-        ],
-    ),
-    (
-        "Process & Soft Skills",
-        &[
-            ("Agile/Scrum", &["agile", "scrum", "kanban"]),
-            ("Jira", &["jira", "confluence"]),
-            ("TDD", &["tdd", "test-driven", "test driven"]),
-            (
-                "Code Review",
-                &[
-                    "code review",
-                    "code reviews",
-                    "pull request",
-                    "pull requests",
-                ],
-            ),
-            (
-                "Leadership",
-                &[
-                    "leadership",
-                    "mentoring",
-                    "mentorship",
-                    "team lead",
-                    "tech lead",
-                ],
-            ),
-            (
-                "Communication",
-                &["communication", "collaboration", "stakeholder"],
-            ),
-            (
-                "Project Management",
-                &["project management", "product management"],
-            ),
-            (
-                "UX/UI",
-                &[
-                    "ux",
-                    "ui/ux",
-                    "user experience",
-                    "user interface",
-                    "usability",
-                ],
-            ),
-        ],
-    ),
-];
+#[derive(Debug, Deserialize)]
+struct TaxonomyFile {
+    categories: Vec<CategoryDef>,
+}
 
-/// Terms that are common English words / fragments. They only count on
-/// "list-like" lines (comma/pipe/bullet separated), typical of skills sections.
-pub const AMBIGUOUS: &[&str] = &[
-    "go", "rest", "less.js", "swift", "spark", "node", "express", "remix", "astro", "lit html",
-    "solid", "ml", "nx", "rtl", "ts", "js", "swr", "mui", "git", "rails", "spring", "enzyme",
-    "babel", "rollup", "ember", "ux", "aria", "d3",
-];
+#[derive(Debug, Deserialize)]
+struct CategoryDef {
+    name: String,
+    skills: Vec<SkillEntryDef>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SkillEntryDef {
+    name: String,
+    aliases: Vec<String>,
+    #[serde(default)]
+    ambiguous: Vec<String>,
+    #[serde(default)]
+    alias_tip: bool,
+}
+
+#[derive(Debug, Clone)]
+struct PatternMeta {
+    category_idx: usize,
+    skill_idx: usize,
+    alias: String,
+    is_ambiguous: bool,
+    contains_dot: bool,
+}
+
+#[derive(Debug, Clone)]
+struct CompiledCategory {
+    name: String,
+    skills: Vec<CompiledSkill>,
+}
+
+#[derive(Debug, Clone)]
+struct CompiledSkill {
+    name: String,
+    aliases: Vec<String>,
+    alias_tip: bool,
+}
+
+/// Compiled, single-pass skill taxonomy backed by an `AhoCorasick` automaton.
+pub struct Taxonomy {
+    categories: Vec<CompiledCategory>,
+    patterns: Vec<PatternMeta>,
+    automaton: AhoCorasick,
+    alias_tip_names: HashSet<String>,
+    skill_tokens_by_name: HashMap<String, Vec<String>>,
+}
+
+static DEFAULT_TAXONOMY: LazyLock<Taxonomy> = LazyLock::new(|| {
+    Taxonomy::from_toml(DEFAULT_SKILLS_TOML).expect("built-in data/skills.toml must be valid TOML")
+});
+
+pub fn default_taxonomy() -> &'static Taxonomy {
+    &DEFAULT_TAXONOMY
+}
+
+impl Taxonomy {
+    pub fn from_toml(toml_str: &str) -> Result<Self, String> {
+        let parsed: TaxonomyFile =
+            toml::from_str(toml_str).map_err(|e| format!("invalid skills TOML: {e}"))?;
+
+        let mut categories = Vec::with_capacity(parsed.categories.len());
+        let mut patterns = Vec::new();
+        let mut raw_patterns = Vec::new();
+        let mut alias_tip_names = HashSet::new();
+        let mut skill_tokens_by_name: HashMap<String, Vec<String>> = HashMap::new();
+
+        for (cat_idx, cat) in parsed.categories.into_iter().enumerate() {
+            let mut compiled_skills = Vec::with_capacity(cat.skills.len());
+            for (skill_idx, skill) in cat.skills.into_iter().enumerate() {
+                let ambig_set: HashSet<String> = skill
+                    .ambiguous
+                    .into_iter()
+                    .map(|a| a.to_lowercase())
+                    .collect();
+
+                if skill.alias_tip {
+                    alias_tip_names.insert(skill.name.clone());
+                }
+
+                let mut tokens = Vec::new();
+                for tok in skill
+                    .name
+                    .to_lowercase()
+                    .split(|c: char| !c.is_alphanumeric())
+                    .filter(|w| !w.is_empty())
+                {
+                    tokens.push(tok.to_string());
+                }
+
+                let mut lower_aliases = Vec::with_capacity(skill.aliases.len());
+                for alias in skill.aliases {
+                    let alias_lower = alias.to_lowercase();
+                    if alias_lower.is_empty() {
+                        continue;
+                    }
+                    for tok in alias_lower
+                        .split(|c: char| !c.is_alphanumeric())
+                        .filter(|w| !w.is_empty())
+                    {
+                        tokens.push(tok.to_string());
+                    }
+                    let is_ambiguous = ambig_set.contains(&alias_lower);
+                    let contains_dot = alias_lower.contains('.');
+                    raw_patterns.push(alias_lower.clone());
+                    patterns.push(PatternMeta {
+                        category_idx: cat_idx,
+                        skill_idx,
+                        alias: alias_lower.clone(),
+                        is_ambiguous,
+                        contains_dot,
+                    });
+                    lower_aliases.push(alias_lower);
+                }
+
+                skill_tokens_by_name.insert(skill.name.clone(), tokens);
+                compiled_skills.push(CompiledSkill {
+                    name: skill.name,
+                    aliases: lower_aliases,
+                    alias_tip: skill.alias_tip,
+                });
+            }
+            categories.push(CompiledCategory {
+                name: cat.name,
+                skills: compiled_skills,
+            });
+        }
+
+        let automaton = AhoCorasickBuilder::new()
+            .ascii_case_insensitive(true)
+            .match_kind(MatchKind::LeftmostLongest)
+            .build(&raw_patterns)
+            .map_err(|e| format!("compile skill automaton: {e}"))?;
+
+        Ok(Self {
+            categories,
+            patterns,
+            automaton,
+            alias_tip_names,
+            skill_tokens_by_name,
+        })
+    }
+
+    pub fn has_alias_tip(&self, canonical_name: &str) -> bool {
+        self.alias_tip_names.contains(canonical_name)
+    }
+
+    /// Returns all lowercase alphanumeric tokens associated with the given canonical skill names.
+    pub fn tokens_for_skills(&self, skill_names: &[String]) -> HashSet<String> {
+        let mut out = HashSet::new();
+        for name in skill_names {
+            if let Some(tokens) = self.skill_tokens_by_name.get(name) {
+                for tok in tokens {
+                    out.insert(tok.clone());
+                }
+            }
+        }
+        out
+    }
+
+    /// Detect skills in `text` in a single linear pass per line using `AhoCorasick`.
+    pub fn detect(&self, text: &str) -> SkillsReport {
+        // Mask contact/profile URLs so e.g. `github.com/username` doesn't falsely award "Git".
+        let sanitized = mask_urls(text);
+
+        #[derive(Clone, Default)]
+        struct SkillAcc {
+            mentions: usize,
+            first_alias: Option<String>,
+            matched_aliases: Vec<String>,
+        }
+
+        let mut counts: Vec<Vec<SkillAcc>> = self
+            .categories
+            .iter()
+            .map(|c| vec![SkillAcc::default(); c.skills.len()])
+            .collect();
+
+        for line in sanitized.lines() {
+            let line_listlike = is_listlike(line);
+            for mat in self.automaton.find_iter(line) {
+                let meta = &self.patterns[mat.pattern().as_usize()];
+                if meta.is_ambiguous && !line_listlike {
+                    continue;
+                }
+                if !valid_token_boundaries(line, mat.start(), mat.end(), meta.contains_dot) {
+                    continue;
+                }
+
+                let slot = &mut counts[meta.category_idx][meta.skill_idx];
+                slot.mentions += 1;
+                if slot.first_alias.is_none() {
+                    slot.first_alias = Some(meta.alias.clone());
+                }
+                if !slot.matched_aliases.contains(&meta.alias) {
+                    slot.matched_aliases.push(meta.alias.clone());
+                }
+            }
+        }
+
+        let mut report = SkillsReport::default();
+        for (cat_idx, cat) in self.categories.iter().enumerate() {
+            let mut hits = Vec::new();
+            for (skill_idx, skill) in cat.skills.iter().enumerate() {
+                let acc = &counts[cat_idx][skill_idx];
+                if acc.mentions > 0 {
+                    hits.push(SkillHit {
+                        name: skill.name.clone(),
+                        matched_as: acc.first_alias.clone().unwrap_or_default(),
+                        matched_aliases: acc.matched_aliases.clone(),
+                        mentions: acc.mentions,
+                    });
+                }
+            }
+            if !hits.is_empty() {
+                report.total += hits.len();
+                report.all.extend(hits.iter().map(|h| h.name.clone()));
+                report.categories.push(SkillCategory {
+                    category: cat.name.clone(),
+                    skills: hits,
+                });
+            }
+        }
+
+        // Keep compiled_skill fields used cleanly.
+        let _ = self
+            .categories
+            .first()
+            .and_then(|c| c.skills.first())
+            .map(|s| (&s.aliases, s.alias_tip));
+
+        report
+    }
+}
+
+fn mask_urls(text: &str) -> String {
+    let s = URL_RE.replace_all(text, " ");
+    let s = GITHUB_RE.replace_all(&s, " ");
+    LINKEDIN_RE.replace_all(&s, " ").into_owned()
+}
+
+fn is_tok(c: char) -> bool {
+    c.is_ascii_alphanumeric() || matches!(c, '+' | '#')
+}
+
+fn valid_token_boundaries(haystack: &str, start: usize, end: usize, term_has_dot: bool) -> bool {
+    let before = haystack[..start].chars().next_back();
+    let after = haystack[end..].chars().next();
+
+    if before.is_some_and(is_tok) || after.is_some_and(is_tok) {
+        return false;
+    }
+
+    // Prevent dotted suffixes like `next.js` or `node.js` from matching dotless aliases like `js`.
+    if !term_has_dot && before == Some('.') {
+        let before_dot = haystack[..start.saturating_sub(1)].chars().next_back();
+        if before_dot.is_some_and(|c| c.is_ascii_alphanumeric()) {
+            return false;
+        }
+    }
+
+    true
+}
 
 /// Count whole-term occurrences of `term` in `haystack` (both lowercase).
 /// A boundary is any char that can't be part of a skill token.
@@ -337,7 +282,7 @@ pub fn count_term(haystack: &str, term: &str) -> usize {
     if term.is_empty() {
         return 0;
     }
-    let is_tok = |c: char| c.is_ascii_alphanumeric() || matches!(c, '+' | '#');
+    let term_has_dot = term.contains('.');
     let mut count = 0;
     let mut start = 0;
 
@@ -345,10 +290,7 @@ pub fn count_term(haystack: &str, term: &str) -> usize {
         let s = start + pos;
         let e = s + term.len();
 
-        let before_ok = haystack[..s].chars().next_back().is_none_or(|c| !is_tok(c));
-        let after_ok = haystack[e..].chars().next().is_none_or(|c| !is_tok(c));
-
-        if before_ok && after_ok {
+        if valid_token_boundaries(haystack, s, e, term_has_dot) {
             count += 1;
         }
         start = e;
@@ -366,60 +308,7 @@ fn is_listlike(line: &str) -> bool {
 }
 
 pub fn detect_skills(text: &str) -> SkillsReport {
-    let lower = text.to_lowercase();
-    // Pre-compute list-like lines once, for the ambiguous-term check.
-    let listlike: String = lower
-        .lines()
-        .filter(|l| is_listlike(l))
-        .collect::<Vec<_>>()
-        .join("\n");
-
-    let mut report = SkillsReport::default();
-
-    for (category, skills) in SKILL_TAXONOMY {
-        let mut hits = vec![];
-
-        for (canonical, aliases) in *skills {
-            let mut mentions = 0;
-            let mut matched_as = String::new();
-
-            for alias in *aliases {
-                let n = if AMBIGUOUS.contains(alias) {
-                    count_term(&listlike, alias)
-                } else {
-                    count_term(&lower, alias)
-                };
-                if n > 0 {
-                    if matched_as.is_empty() {
-                        matched_as = alias.to_string();
-                    }
-                    mentions += n;
-                }
-            }
-
-            if mentions > 0 {
-                hits.push(SkillHit {
-                    name: canonical.to_string(),
-                    matched_as,
-                    mentions,
-                });
-            }
-        }
-
-        if !hits.is_empty() {
-            if category.starts_with("Frontend") {
-                report.frontend_count += hits.len();
-            }
-            report.total += hits.len();
-            report.all.extend(hits.iter().map(|h| h.name.clone()));
-            report.categories.push(SkillCategory {
-                category: category.to_string(),
-                skills: hits,
-            });
-        }
-    }
-
-    report
+    default_taxonomy().detect(text)
 }
 
 #[cfg(test)]
@@ -461,26 +350,14 @@ mod tests {
     fn detects_skills_and_their_categories() {
         let r = detect_skills("Skills: React, TypeScript, CSS, HTML, JavaScript");
         assert_eq!(r.total, 5);
-        assert_eq!(r.frontend_count, 5);
         assert!(has(&r, "React"));
         assert!(has(&r, "TypeScript"));
         assert!(has(&r, "CSS"));
         assert!(has(&r, "HTML"));
         assert!(has(&r, "JavaScript"));
 
-        let fe: Vec<&str> = r
-            .categories
-            .iter()
-            .filter(|c| c.category.starts_with("Frontend"))
-            .map(|c| c.category.as_str())
-            .collect();
-        assert_eq!(
-            fe,
-            vec![
-                "Frontend: Languages & Markup",
-                "Frontend: Frameworks & Libraries"
-            ]
-        );
+        let cats: Vec<&str> = r.categories.iter().map(|c| c.category.as_str()).collect();
+        assert_eq!(cats, vec!["Web & UI", "Programming Languages"]);
     }
 
     #[test]
@@ -514,10 +391,63 @@ mod tests {
     }
 
     #[test]
+    fn detects_go_on_list_lines_but_not_in_prose() {
+        let prose = detect_skills("I want to go further in my career");
+        assert!(!has(&prose, "Go"));
+
+        let list = detect_skills("Skills: Python, Go, Rust, Docker");
+        assert!(has(&list, "Go"));
+    }
+
+    #[test]
+    fn dotted_framework_names_do_not_falsely_match_javascript() {
+        let r = detect_skills("Skills: Next.js, Node.js, Vue.js");
+        assert!(has(&r, "Next.js"));
+        assert!(has(&r, "Node.js"));
+        assert!(has(&r, "Vue"));
+        assert!(
+            !has(&r, "JavaScript"),
+            "Next.js/Node.js must not match 'js'"
+        );
+    }
+
+    #[test]
+    fn compound_skills_do_not_double_count_prefix_skills() {
+        let r = detect_skills("Built mobile apps with React Native and React Testing Library.");
+        assert!(has(&r, "React Native"));
+        assert!(has(&r, "React Testing Library"));
+        assert!(!has(&r, "React"));
+    }
+
+    #[test]
+    fn profile_urls_do_not_falsely_award_git() {
+        let r = detect_skills("Jane Doe\nhttps://github.com/janedoe | linkedin.com/in/janedoe\n");
+        assert!(!has(&r, "Git"));
+    }
+
+    #[test]
+    fn custom_toml_taxonomy_works_for_non_software_roles() {
+        let custom = r#"
+            [[categories]]
+            name = "Clinical"
+            [[categories.skills]]
+            name = "Patient Triage"
+            aliases = ["triage", "patient triage"]
+            [[categories.skills]]
+            name = "EHR Systems"
+            aliases = ["epic", "cerner", "ehr"]
+        "#;
+        let tax = Taxonomy::from_toml(custom).expect("valid custom taxonomy");
+        let r = tax.detect("Managed emergency patient triage using Epic EHR.");
+        assert_eq!(r.total, 2);
+        assert!(has(&r, "Patient Triage"));
+        assert!(has(&r, "EHR Systems"));
+    }
+
+    #[test]
     fn unknown_text_yields_an_empty_report() {
         let r = detect_skills("I enjoy hiking and cooking on weekends.");
         assert_eq!(r.total, 0);
-        assert_eq!(r.frontend_count, 0);
         assert!(r.categories.is_empty());
     }
 }

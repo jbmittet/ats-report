@@ -1,10 +1,10 @@
-use once_cell::sync::Lazy;
 use regex::Regex;
+use std::sync::LazyLock;
 
-pub static EMAIL_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}").unwrap());
+pub static EMAIL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)[a-z0-9._%+\-]+@[a-z0-9.\-]+\.[a-z]{2,}").unwrap());
 
-pub static PHONE_RE: Lazy<Regex> = Lazy::new(|| {
+pub static PHONE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?x)
         (?:\+\d{1,3}[\s.\-]?)?        # optional +country code
@@ -16,27 +16,28 @@ pub static PHONE_RE: Lazy<Regex> = Lazy::new(|| {
     .unwrap()
 });
 
-pub static LINKEDIN_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)linkedin\.com/in/[a-z0-9\-_%]+").unwrap());
+pub static LINKEDIN_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)linkedin\.com/in/[a-z0-9\-_%]+").unwrap());
 
-pub static GITHUB_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"(?i)github\.com/[a-z0-9\-_]+").unwrap());
+pub static GITHUB_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)github\.com/[a-z0-9\-_]+").unwrap());
 
-pub static URL_RE: Lazy<Regex> = Lazy::new(|| Regex::new(r#"(?i)https?://[^\s)>\]"']+"#).unwrap());
+pub static URL_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"(?i)https?://[^\s)>\]"']+[^\s)>\]"'.,;:]"#).unwrap());
 
-pub static DATE_RANGE_RE: Lazy<Regex> = Lazy::new(|| {
+pub static DATE_RANGE_RE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
-        r"(?i)((jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+)?(19|20)\d{2}\s*[-–—to]+\s*(((jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+)?(19|20)\d{2}|present|current|now)",
+        r"(?i)(?:(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+|\b(?:0?[1-9]|1[0-2])/)?(?:19|20)\d{2}|(?:19|20)\d{2}-(?:0[1-9]|1[0-2]))(?:\s*[-–—]\s*|\s+to\s+)(?:(?:(?:jan|feb|mar|apr|may|jun|jul|aug|sep|sept|oct|nov|dec)[a-z]*\.?\s+|\b(?:0?[1-9]|1[0-2])/)?(?:19|20)\d{2}|(?:19|20)\d{2}-(?:0[1-9]|1[0-2])|present|current|now)\b",
     )
-        .unwrap()
+    .unwrap()
 });
 
-pub static WEIRD_GLYPH_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"[\u{E000}-\u{F8FF}\u{FFFD}]").unwrap());
+pub static WEIRD_GLYPH_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"[\u{E000}-\u{F8FF}\u{FFFD}]").unwrap());
 
 // Headers like "E X P E R I E N C E" (letter-spaced)
-pub static SPACED_HEADER_RE: Lazy<Regex> =
-    Lazy::new(|| Regex::new(r"^(?:[A-Za-z]\s){4,}[A-Za-z]$").unwrap());
+pub static SPACED_HEADER_RE: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"^(?:[A-Za-z]\s){4,}[A-Za-z]$").unwrap());
 
 #[cfg(test)]
 mod tests {
@@ -88,6 +89,15 @@ mod tests {
     }
 
     #[test]
+    fn urls_strip_trailing_sentence_punctuation() {
+        let urls: Vec<&str> = URL_RE
+            .find_iter("Visit https://jbm.dev., or http://example.org/docs;")
+            .map(|m| m.as_str())
+            .collect();
+        assert_eq!(urls, vec!["https://jbm.dev", "http://example.org/docs"]);
+    }
+
+    #[test]
     fn date_ranges_cover_month_years_dashes_and_present() {
         for value in [
             "Jan 2020 - Present",
@@ -99,6 +109,21 @@ mod tests {
         }
         assert!(!DATE_RANGE_RE.is_match("2020"));
         assert!(!DATE_RANGE_RE.is_match("Present"));
+    }
+
+    #[test]
+    fn date_ranges_reject_garbage_separators_and_support_numeric_months() {
+        assert!(!DATE_RANGE_RE.is_match("2020 t 2021"));
+        assert!(!DATE_RANGE_RE.is_match("2020 o 2021"));
+        assert!(!DATE_RANGE_RE.is_match("2020 tot 2021"));
+
+        for value in [
+            "01/2020 - 06/2023",
+            "2020-01 – Present",
+            "9/2018 to 12/2020",
+        ] {
+            assert!(DATE_RANGE_RE.is_match(value), "should match: {value}");
+        }
     }
 
     #[test]

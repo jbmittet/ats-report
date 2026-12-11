@@ -1,7 +1,12 @@
+use crate::metrics::DocumentMetrics;
 use crate::models::{Analysis, Score, ScoreItem};
-use crate::regexes::{SPACED_HEADER_RE, WEIRD_GLYPH_RE};
 
 pub fn compute_score(a: &mut Analysis) {
+    let metrics = DocumentMetrics::from_analysis(a);
+    compute_score_with_metrics(a, &metrics);
+}
+
+pub fn compute_score_with_metrics(a: &mut Analysis, metrics: &DocumentMetrics) {
     let mut items: Vec<ScoreItem> = vec![];
     let mut push = |category: &str, earned: u32, max: u32, reason: String| {
         items.push(ScoreItem {
@@ -15,89 +20,107 @@ pub fn compute_score(a: &mut Analysis) {
     // 1. Text extractability (30)
     {
         let words = a.structure.total_words;
-        let (pts, reason) = if words < 30 {
+        let (base_pts, mut reason) = if words < 30 {
             (
                 0,
                 "No usable text extracted (scanned/image PDF?)".to_string(),
             )
         } else if words < 150 {
             (12, format!("Only {words} words extracted (very thin)"))
+        } else if metrics.empty_pages > 0 {
+            (
+                22,
+                format!(
+                    "{words} words, but {} page(s) yielded no text",
+                    metrics.empty_pages
+                ),
+            )
         } else {
-            let bad_pages = a.pages.iter().filter(|p| p.status == "empty").count();
-            if bad_pages > 0 {
-                (
-                    22,
-                    format!("{words} words, but {bad_pages} page(s) yielded no text"),
-                )
-            } else {
-                (30, "Text extracted cleanly".to_string())
-            }
+            (30, "Text extracted cleanly".to_string())
         };
-        let mut pts: u32 = pts;
+        let mut pts: u32 = base_pts;
         if a.structure.encrypted {
             pts = pts.saturating_sub(5);
+            if base_pts > 0 {
+                reason.push_str("; PDF is encrypted (-5)");
+            }
         }
         push("Text extractability", pts, 30, reason);
     }
 
     // 2. Layout / reading order (20)
     {
-        let lines: Vec<&str> = a
-            .full_text
-            .lines()
-            .filter(|l| !l.trim().is_empty())
-            .collect();
-        let short = lines
-            .iter()
-            .filter(|l| l.split_whitespace().count() <= 2)
-            .count();
-        let ratio = if lines.is_empty() {
-            1.0
+        if a.structure.total_words < 30 || metrics.non_empty_lines == 0 {
+            push(
+                "Layout & reading order",
+                0,
+                20,
+                "No readable text to evaluate layout".into(),
+            );
         } else {
-            short as f32 / lines.len() as f32
-        };
-        let glyphs = WEIRD_GLYPH_RE.find_iter(&a.full_text).count();
-        let spaced = lines
-            .iter()
-            .filter(|l| SPACED_HEADER_RE.is_match(l.trim()))
-            .count();
-        let suspicious_pages = a.pages.iter().filter(|p| p.status == "suspicious").count();
+            let mut pts: i32 = 20;
+            let mut notes = vec![];
 
-        let mut pts: i32 = 20;
-        let mut notes = vec![];
-        if ratio > 0.5 {
-            pts -= 10;
-            notes.push(format!(
-                "{:.0}% very short lines (columns/tables?)",
-                ratio * 100.0
-            ));
-        } else if ratio > 0.4 {
-            pts -= 6;
-            notes.push(format!("{:.0}% short lines", ratio * 100.0));
-        }
-        if glyphs > 5 {
-            pts -= 5;
-            notes.push(format!("{glyphs} odd glyphs"));
-        }
-        if spaced > 0 {
-            pts -= 3;
-            notes.push("letter-spaced headers".into());
-        }
-        if suspicious_pages > 0 {
-            pts -= 2 * suspicious_pages as i32;
-            notes.push(format!("{suspicious_pages} suspicious page(s)"));
-        }
-        if a.structure.image_count > 3 {
-            pts -= 2;
-            notes.push(format!("{} images", a.structure.image_count));
-        }
+            if metrics.has_geometric_layout {
+                if metrics.multi_column_pages > 0 {
+                    pts -= 8;
+                    notes.push(format!(
+                        "multi-column layout on {} page(s)",
+                        metrics.multi_column_pages
+                    ));
+                }
+                if metrics.total_reading_order_jumps >= 2 {
+                    pts -= 4;
+                    notes.push(format!(
+                        "{} reading-order jump(s)",
+                        metrics.total_reading_order_jumps
+                    ));
+                }
+                if metrics.total_tiny_text_segments > 0 {
+                    pts -= 2;
+                    notes.push(format!(
+                        "{} tiny text segment(s)",
+                        metrics.total_tiny_text_segments
+                    ));
+                }
+            } else if metrics.short_line_ratio > 0.5 {
+                pts -= 10;
+                notes.push(format!(
+                    "{:.0}% very short lines (columns/tables?)",
+                    metrics.short_line_ratio * 100.0
+                ));
+            } else if metrics.short_line_ratio > 0.4 {
+                pts -= 6;
+                notes.push(format!(
+                    "{:.0}% short lines",
+                    metrics.short_line_ratio * 100.0
+                ));
+            }
 
-        let reason = if notes.is_empty() {
-            "Linear, clean reading order".into()
-        } else {
-            notes.join("; ")
-        };
-        push("Layout & reading order", pts.max(0) as u32, 20, reason);
+            if metrics.weird_glyph_count > 5 {
+                pts -= 5;
+                notes.push(format!("{} odd glyphs", metrics.weird_glyph_count));
+            }
+            if metrics.spaced_header_count > 0 {
+                pts -= 3;
+                notes.push("letter-spaced headers".into());
+            }
+            if metrics.suspicious_pages > 0 {
+                pts -= 2 * metrics.suspicious_pages as i32;
+                notes.push(format!("{} suspicious page(s)", metrics.suspicious_pages));
+            }
+            if a.structure.image_count > 3 {
+                pts -= 2;
+                notes.push(format!("{} images", a.structure.image_count));
+            }
+
+            let reason = if notes.is_empty() {
+                "Linear, clean reading order".into()
+            } else {
+                notes.join("; ")
+            };
+            push("Layout & reading order", pts.max(0) as u32, 20, reason);
+        }
     }
 
     // 3. Contact info (15)
@@ -152,11 +175,14 @@ pub fn compute_score(a: &mut Analysis) {
         } else {
             notes.push("Skills")
         }
-        if found("Summary") || found("Projects") {
+        let has_extra = found("Summary") || found("Projects");
+        if has_extra {
             pts += 1
         }
-        let reason = if notes.is_empty() {
+        let reason = if notes.is_empty() && has_extra {
             "Key sections recognized".into()
+        } else if notes.is_empty() {
+            "Key sections recognized (no Summary/Projects)".into()
         } else {
             format!("Missing headers: {}", notes.join(", "))
         };
@@ -202,6 +228,7 @@ pub fn compute_score(a: &mut Analysis) {
             }
         }
         match a.structure.page_count {
+            0 => notes.push("no pages".into()),
             1..=2 => {
                 pts += 4;
                 notes.push("good length".into())
@@ -239,7 +266,7 @@ mod tests {
     use super::*;
     use crate::checks::extract_date_ranges;
     use crate::contact::extract_contact;
-    use crate::models::{Analysis, PageInfo, Structure};
+    use crate::models::{Analysis, PageInfo, PageLayout, PageStatus, Structure};
     use crate::sections::detect_sections;
     use crate::skills::detect_skills;
 
@@ -265,7 +292,7 @@ mod tests {
     HTML, CSS, JavaScript, TypeScript, React, Next.js, Vue, Node.js, Express, Python, Django, Go, Rust, PostgreSQL, MySQL, MongoDB, Redis, Docker, Kubernetes, AWS, Terraform, Git, CI/CD, Jest, Playwright, Agile, Leadership, Communication
     ";
 
-    /// Builds an Analysis the same way main.rs does, then scores it.
+    /// Builds an Analysis the same way the pipeline does, then scores it.
     fn analyze(text: &str) -> Analysis {
         let mut a = Analysis {
             full_text: text.into(),
@@ -286,6 +313,11 @@ mod tests {
     }
 
     fn page(status: &str) -> PageInfo {
+        let status = match status {
+            "empty" => PageStatus::Empty,
+            "suspicious" => PageStatus::Suspicious,
+            _ => PageStatus::Ok,
+        };
         PageInfo {
             page: 1,
             words: 50,
@@ -293,7 +325,8 @@ mod tests {
             short_line_ratio: 0.1,
             weird_glyphs: 0,
             images: 0,
-            status: status.into(),
+            status,
+            layout: None,
             text: String::new(),
         }
     }
@@ -344,8 +377,9 @@ mod tests {
     fn empty_document_stays_at_the_floor() {
         let mut a = Analysis::default();
         compute_score(&mut a);
-        assert_eq!(a.score.total, 10);
+        assert_eq!(a.score.total, 0);
         assert_eq!(a.score.grade, "F: ATS will likely fail to parse this");
+        assert!(a.score.breakdown[5].reason.contains("no pages"));
     }
 
     #[test]
@@ -355,6 +389,7 @@ mod tests {
         compute_score(&mut a);
         assert_eq!(a.score.breakdown[0].earned, 25);
         assert_eq!(a.score.total, 95);
+        assert!(a.score.breakdown[0].reason.contains("encrypted"));
     }
 
     #[test]
@@ -377,6 +412,29 @@ mod tests {
         assert_eq!(a.score.breakdown[1].earned, 16);
         assert!(a.score.breakdown[1].reason.contains("1 suspicious page(s)"));
         assert!(a.score.breakdown[1].reason.contains("4 images"));
+    }
+
+    #[test]
+    fn geometric_multi_column_reduces_layout_score() {
+        let mut a = analyze(PERFECT_RESUME);
+        let mut p = page("ok");
+        p.layout = Some(PageLayout {
+            estimated_columns: 2,
+            reading_order_jumps: 3,
+            tiny_text_segments: 0,
+        });
+        a.pages = vec![p];
+        compute_score(&mut a);
+        assert_eq!(a.score.breakdown[1].earned, 8);
+        assert!(a.score.breakdown[1].reason.contains("multi-column"));
+    }
+
+    #[test]
+    fn missing_summary_and_projects_explains_fourteen_of_fifteen() {
+        let text = "EXPERIENCE\nDid work\nEDUCATION\nBSc\nSKILLS\nRust\n";
+        let a = analyze(text);
+        assert_eq!(a.score.breakdown[3].earned, 14);
+        assert!(a.score.breakdown[3].reason.contains("no Summary/Projects"));
     }
 
     #[test]
