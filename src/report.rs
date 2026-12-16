@@ -1,4 +1,4 @@
-use crate::models::{Analysis, PageStatus, Severity};
+use crate::models::{Analysis, Grade, PageStatus, Severity};
 use colored::Colorize;
 use std::io::{self, Write};
 
@@ -26,10 +26,10 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
 
     // ---- Score headline ----
     let score_str = format!("{}/100  {}", a.score().total(), a.score().grade());
-    let colored_score = match a.score().total() {
-        75..=100 => score_str.green().bold(),
-        50..=74 => score_str.yellow().bold(),
-        _ => score_str.red().bold(),
+    let colored_score = match a.score().grade_level() {
+        Grade::A | Grade::B => score_str.green().bold(),
+        Grade::C => score_str.yellow().bold(),
+        Grade::D | Grade::F => score_str.red().bold(),
     };
     writeln!(w, "\n{} {}", "SCORE:".bold(), colored_score)?;
     for item in a.score().breakdown() {
@@ -134,7 +134,7 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
                 s.line_count
             )?;
         } else {
-            writeln!(w, "  {} {:<16}", "✗".dimmed(), s.name.dimmed())?;
+            writeln!(w, "  {} {:<16}", "✗".dimmed(), s.name.as_str().dimmed())?;
         }
     }
 
@@ -247,7 +247,7 @@ mod tests {
     use crate::analyze_extracted;
     use crate::document::test_support::{extracted, page_with_layout};
     use crate::models::PageLayout;
-    use crate::skills::default_taxonomy;
+    use crate::vocabulary::Vocabulary;
 
     fn filled(bar: &str) -> usize {
         bar.chars().filter(|c| *c == '█').count()
@@ -278,7 +278,7 @@ mod tests {
         let a = analyze_extracted(
             "sample.pdf".into(),
             extracted(vec![page], false),
-            default_taxonomy(),
+            &Vocabulary::builtin(),
             None,
             None,
         );

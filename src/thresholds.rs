@@ -4,6 +4,8 @@
 //! threshold from here (usually through a condition method on the metrics or
 //! parsed data), so the report and the score can never disagree.
 
+use crate::models::SectionKind;
+
 /// A whole document with fewer words than this has no usable text.
 pub const MIN_USABLE_WORDS: usize = 30;
 
@@ -47,7 +49,11 @@ pub const MAX_GOOD_PAGES: usize = 2;
 pub const MAX_ACCEPTABLE_PAGES: usize = 3;
 
 /// Sections every resume is expected to have, with the score points each one is worth.
-pub const REQUIRED_SECTIONS: &[(&str, u32)] = &[("Experience", 6), ("Education", 4), ("Skills", 4)];
+pub const REQUIRED_SECTIONS: &[(SectionKind, u32)] = &[
+    (SectionKind::Experience, 6),
+    (SectionKind::Education, 4),
+    (SectionKind::Skills, 4),
+];
 
 /// Optional sections; having at least one of them earns a bonus point.
-pub const BONUS_SECTIONS: &[&str] = &["Summary", "Projects"];
+pub const BONUS_SECTIONS: &[SectionKind] = &[SectionKind::Summary, SectionKind::Projects];

@@ -17,8 +17,9 @@ A Rust command-line tool that inspects a PDF and shows what an Applicant Trackin
 - **Contact parsing**: name, email, phone, LinkedIn, GitHub, and URLs
 - **Role-agnostic skill detection** from a data-driven TOML taxonomy (`data/skills.toml`), overridable via `--skills-file`, plus optional role coverage profiles (`--profile general|frontend|backend|data|devops`)
 - **Job description comparison** (`--job`): skill overlap, missing skills, and frequent non-skill missing keywords
+- **Data-driven section headers and stopwords**: the header spellings (`data/sections.toml`) and job-description stopwords (`data/stopwords.toml`) can be replaced with `--sections-file` and `--stopwords-file`, for example for resumes in another language
 - **Findings** that flag multi-column layouts, reading-order jumps, odd glyphs (icon fonts or custom bullets), and missing sections
-- **JSON export** of the full analysis and library API (`ats_inspector`)
+- **JSON export** of the full analysis and library API (`ats_inspector`). Library users who don't need the command line can depend on the crate with `default-features = false`, which leaves out `clap` and `anyhow`
 
 ## Requirements
 
@@ -63,6 +64,10 @@ cargo run -- resume.pdf --job posting.txt
 cargo run -- resume.pdf --profile backend
 cargo run -- resume.pdf --skills-file custom-skills.toml
 
+# Replace the section-header spellings or the job-description stopwords
+cargo run -- resume.pdf --sections-file french-sections.toml
+cargo run -- resume.pdf --job posting.txt --stopwords-file french-stopwords.toml
+
 # Disable ANSI colors (also respects NO_COLOR)
 cargo run -- resume.pdf --no-color
 
@@ -85,6 +90,33 @@ so they conflict with `--quiet`; they also cannot be combined with `--json -`,
 and `--text-only` cannot be combined with `--raw`, `--previews`, or `--json -`.
 
 Run `cargo run -- --help` for the complete list of options.
+
+### Custom data files
+
+`--skills-file`, `--sections-file` and `--stopwords-file` each **replace** the
+matching built-in list. Copy the file from `data/` as a starting point.
+
+A sections file maps header spellings to the fixed canonical sections
+(`Summary`, `Experience`, `Education`, `Skills`, `Projects`, `Certifications`,
+`Languages`). Matching ignores case and decorations such as `—` or a trailing
+`:`, and each spelling may have at most 4 words:
+
+```toml
+[[sections]]
+kind = "Experience"
+aliases = ["expérience professionnelle", "parcours"]
+
+[[sections]]
+kind = "Education"
+aliases = ["formation", "diplômes"]
+```
+
+A stopwords file lists words to ignore when reporting frequent job-description
+keywords missing from the resume:
+
+```toml
+words = ["nous", "vous", "avec", "pour", "dans"]
+```
 
 ## Example output
 
@@ -109,6 +141,7 @@ Finally generate samples with `python3 make_samples.py`, three files (low_score.
 - **`PDFium archive did not contain ...`**: the archive layout differs from what `pdfium_asset()` expects. List the archive contents with `tar tz` and update the path in `build.rs`.
 - **`undefined symbol` or `LoadLibraryError`**: the `chromium/` tag in `build.rs` does not match the `pdfium-render` version. Keep them aligned (`pdfium-render` 0.8.x defaults to `pdfium_7543`).
 - **Falls back to `lopdf`**: PDFium failed to load. The report includes the reason under Findings.
+- **`No pinned SHA-256 for the PDFium library` build warning**: only macOS arm64 has a pinned checksum in `build.rs`. On other platforms, set `PDFIUM_EXPECTED_SHA256` to the library's SHA-256 (or pin it in `build.rs`) to verify it.
 
 ## Limitations
 

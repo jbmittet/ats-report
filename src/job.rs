@@ -1,100 +1,62 @@
 use crate::models::{JobMatch, SkillsReport};
-use crate::skills::{count_term, default_taxonomy, Taxonomy};
+use crate::skills::{count_term, Taxonomy};
+use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
+use std::sync::LazyLock;
 
-const STOPWORDS: &[&str] = &[
-    "the",
-    "and",
-    "for",
-    "with",
-    "you",
-    "your",
-    "our",
-    "are",
-    "will",
-    "have",
-    "has",
-    "that",
-    "this",
-    "from",
-    "they",
-    "their",
-    "about",
-    "who",
-    "can",
-    "all",
-    "any",
-    "not",
-    "but",
-    "was",
-    "were",
-    "been",
-    "being",
-    "into",
-    "out",
-    "over",
-    "such",
-    "than",
-    "then",
-    "them",
-    "these",
-    "those",
-    "what",
-    "when",
-    "where",
-    "which",
-    "while",
-    "also",
-    "etc",
-    "per",
-    "use",
-    "using",
-    "work",
-    "working",
-    "team",
-    "teams",
-    "role",
-    "job",
-    "years",
-    "year",
-    "experience",
-    "strong",
-    "ability",
-    "skills",
-    "skill",
-    "knowledge",
-    "including",
-    "responsibilities",
-    "requirements",
-    "preferred",
-    "required",
-    "plus",
-    "new",
-    "more",
-    "must",
-    "should",
-    "would",
-    "able",
-    "well",
-    "build",
-    "building",
-    "help",
-    "join",
-    "company",
-    "looking",
-    "candidate",
-    "position",
-];
+const DEFAULT_STOPWORDS_TOML: &str = include_str!("../data/stopwords.toml");
 
-pub fn job_match(jd_text: &str, resume_skills: &SkillsReport, resume_text: &str) -> JobMatch {
-    job_match_with_taxonomy(jd_text, resume_skills, resume_text, default_taxonomy())
+#[derive(Debug, Deserialize)]
+struct StopwordsFile {
+    words: Vec<String>,
 }
 
-pub fn job_match_with_taxonomy(
+/// Words ignored when looking for frequent job-description keywords.
+///
+/// The built-in list comes from `data/stopwords.toml`; another one can be
+/// loaded with [`Stopwords::from_toml`] (the CLI's `--stopwords-file`).
+#[derive(Debug, Clone)]
+pub struct Stopwords {
+    words: HashSet<String>,
+}
+
+static DEFAULT_STOPWORDS: LazyLock<Stopwords> = LazyLock::new(|| {
+    Stopwords::from_toml(DEFAULT_STOPWORDS_TOML)
+        .expect("built-in data/stopwords.toml must be valid")
+});
+
+pub fn default_stopwords() -> &'static Stopwords {
+    &DEFAULT_STOPWORDS
+}
+
+impl Stopwords {
+    pub fn from_toml(toml_str: &str) -> Result<Self, String> {
+        let parsed: StopwordsFile =
+            toml::from_str(toml_str).map_err(|e| format!("invalid stopwords TOML: {e}"))?;
+        Ok(Self {
+            words: parsed
+                .words
+                .iter()
+                .map(|w| w.trim().to_lowercase())
+                .filter(|w| !w.is_empty())
+                .collect(),
+        })
+    }
+
+    /// `word` must already be lowercase.
+    pub fn contains(&self, word: &str) -> bool {
+        self.words.contains(word)
+    }
+}
+
+/// Compare a job description with a resume: skill overlap (per `taxonomy`) and
+/// frequent non-skill JD words, other than `stopwords`, that the resume lacks.
+pub fn job_match(
     jd_text: &str,
     resume_skills: &SkillsReport,
     resume_text: &str,
     taxonomy: &Taxonomy,
+    stopwords: &Stopwords,
 ) -> JobMatch {
     let jd_skills = taxonomy.detect(jd_text);
     let required: Vec<String> = jd_skills.all().to_vec();
@@ -120,7 +82,7 @@ pub fn job_match_with_taxonomy(
     for w in jd_text
         .to_lowercase()
         .split(|c: char| !c.is_alphanumeric())
-        .filter(|w| w.len() >= 4 && !STOPWORDS.contains(w) && !skill_tokens.contains(*w))
+        .filter(|w| w.len() >= 4 && !stopwords.contains(w) && !skill_tokens.contains(*w))
     {
         *freq.entry(w.to_string()).or_insert(0) += 1;
     }
@@ -160,7 +122,17 @@ fn contains_word_or_plural(haystack_lower: &str, word: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::skills::detect_skills;
+    use crate::skills::{default_taxonomy, detect_skills};
+
+    fn job_match(jd: &str, resume_skills: &SkillsReport, resume_text: &str) -> JobMatch {
+        super::job_match(
+            jd,
+            resume_skills,
+            resume_text,
+            default_taxonomy(),
+            default_stopwords(),
+        )
+    }
 
     const RESUME: &str =
         "Skills: Rust, Docker, PostgreSQL, React\nI know Rust, Docker, PostgreSQL and React";
@@ -231,5 +203,17 @@ mod tests {
         let resume = detect_skills("");
         let m = job_match(&jd, &resume, "");
         assert_eq!(m.other_missing_keywords.len(), 15);
+    }
+
+    #[test]
+    fn custom_stopwords_replace_the_built_in_list() {
+        let resume = detect_skills("Rust");
+        let jd = "Nous cherchons paiement paiement nous cherchons";
+        let builtin = job_match(jd, &resume, "Rust");
+        assert!(builtin.other_missing_keywords.contains(&"nous".to_string()));
+
+        let french = Stopwords::from_toml("words = [\"Nous\", \"cherchons\"]").unwrap();
+        let custom = super::job_match(jd, &resume, "Rust", default_taxonomy(), &french);
+        assert_eq!(custom.other_missing_keywords, vec!["paiement"]);
     }
 }

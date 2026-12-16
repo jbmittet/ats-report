@@ -5,6 +5,46 @@ use crate::thresholds::{
     SHORT_LINE_RATIO_ELEVATED, SHORT_LINE_RATIO_HIGH,
 };
 
+/// Line-level statistics of a text. This is the single definition of a
+/// "short line", used for every page and for the whole document.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LineStats {
+    pub words: usize,
+    pub non_empty_lines: usize,
+    pub short_lines: usize,
+    pub weird_glyphs: usize,
+    pub spaced_headers: usize,
+}
+
+impl LineStats {
+    pub fn of(text: &str) -> Self {
+        let mut stats = Self {
+            words: text.split_whitespace().count(),
+            weird_glyphs: WEIRD_GLYPH_RE.find_iter(text).count(),
+            ..Self::default()
+        };
+        for line in text.lines().filter(|l| !l.trim().is_empty()) {
+            stats.non_empty_lines += 1;
+            if line.split_whitespace().count() <= SHORT_LINE_MAX_WORDS {
+                stats.short_lines += 1;
+            }
+            if SPACED_HEADER_RE.is_match(line.trim()) {
+                stats.spaced_headers += 1;
+            }
+        }
+        stats
+    }
+
+    /// Share of non-empty lines that are short; `0.0` when there are no lines.
+    pub fn short_line_ratio(&self) -> f32 {
+        if self.non_empty_lines == 0 {
+            0.0
+        } else {
+            self.short_lines as f32 / self.non_empty_lines as f32
+        }
+    }
+}
+
 /// Document-level metrics, computed once by [`crate::document::Document`].
 ///
 /// The `flags_*` and [`DocumentMetrics::short_lines`] methods are the single
@@ -35,22 +75,7 @@ pub enum ShortLines {
 
 impl DocumentMetrics {
     pub(crate) fn compute(pages: &[PageInfo], full_text: &str) -> Self {
-        let lines: Vec<&str> = full_text.lines().filter(|l| !l.trim().is_empty()).collect();
-        let non_empty_lines = lines.len();
-        let short_lines = lines
-            .iter()
-            .filter(|l| l.split_whitespace().count() <= SHORT_LINE_MAX_WORDS)
-            .count();
-        let short_line_ratio = if non_empty_lines == 0 {
-            1.0
-        } else {
-            short_lines as f32 / non_empty_lines as f32
-        };
-        let weird_glyph_count = WEIRD_GLYPH_RE.find_iter(full_text).count();
-        let spaced_header_count = lines
-            .iter()
-            .filter(|l| SPACED_HEADER_RE.is_match(l.trim()))
-            .count();
+        let stats = LineStats::of(full_text);
 
         let empty_pages = pages
             .iter()
@@ -80,11 +105,11 @@ impl DocumentMetrics {
         }
 
         Self {
-            non_empty_lines,
-            short_lines,
-            short_line_ratio,
-            weird_glyph_count,
-            spaced_header_count,
+            non_empty_lines: stats.non_empty_lines,
+            short_lines: stats.short_lines,
+            short_line_ratio: stats.short_line_ratio(),
+            weird_glyph_count: stats.weird_glyphs,
+            spaced_header_count: stats.spaced_headers,
             empty_pages,
             suspicious_pages,
             has_geometric_layout,
@@ -131,5 +156,26 @@ impl DocumentMetrics {
     /// Letter-spaced headers such as "E X P E R I E N C E".
     pub fn flags_spaced_headers(&self) -> bool {
         self.spaced_header_count > 0
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_stats_count_words_lines_short_lines_and_glyphs() {
+        let stats = LineStats::of("one two three\n\na b\nE X P E R I E N C E\n\u{E000}x");
+        assert_eq!(stats.non_empty_lines, 4);
+        assert_eq!(stats.short_lines, 2); // "a b" and "\u{E000}x"
+        assert_eq!(stats.spaced_headers, 1);
+        assert_eq!(stats.weird_glyphs, 1);
+        assert_eq!(stats.short_line_ratio(), 0.5);
+    }
+
+    #[test]
+    fn empty_text_has_a_zero_short_line_ratio() {
+        assert_eq!(LineStats::of("").short_line_ratio(), 0.0);
+        assert_eq!(DocumentMetrics::compute(&[], "").short_line_ratio, 0.0);
     }
 }

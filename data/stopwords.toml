@@ -1,0 +1,16 @@
+# Words ignored when listing frequent job-description keywords that are missing
+# from the resume (`other_missing_keywords`). Matching is case-insensitive.
+#
+# Replace this list at runtime with `--stopwords-file <FILE>`, for example for
+# job descriptions written in another language.
+words = [
+    "the", "and", "for", "with", "you", "your", "our", "are", "will", "have", "has",
+    "that", "this", "from", "they", "their", "about", "who", "can", "all", "any", "not",
+    "but", "was", "were", "been", "being", "into", "out", "over", "such", "than",
+    "then", "them", "these", "those", "what", "when", "where", "which", "while", "also",
+    "etc", "per", "use", "using", "work", "working", "team", "teams", "role", "job",
+    "years", "year", "experience", "strong", "ability", "skills", "skill", "knowledge",
+    "including", "responsibilities", "requirements", "preferred", "required", "plus",
+    "new", "more", "must", "should", "would", "able", "well", "build", "building",
+    "help", "join", "company", "looking", "candidate", "position",
+]

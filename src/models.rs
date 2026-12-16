@@ -234,9 +234,53 @@ pub struct Contact {
     pub urls: Vec<String>,
 }
 
+/// Canonical resume sections. Serialized as the section name, e.g. `"Experience"`.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum SectionKind {
+    Summary,
+    Experience,
+    Education,
+    Skills,
+    Projects,
+    Certifications,
+    Languages,
+}
+
+impl SectionKind {
+    /// Every section, in the canonical order used by reports.
+    pub const ALL: [SectionKind; 7] = [
+        SectionKind::Summary,
+        SectionKind::Experience,
+        SectionKind::Education,
+        SectionKind::Skills,
+        SectionKind::Projects,
+        SectionKind::Certifications,
+        SectionKind::Languages,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SectionKind::Summary => "Summary",
+            SectionKind::Experience => "Experience",
+            SectionKind::Education => "Education",
+            SectionKind::Skills => "Skills",
+            SectionKind::Projects => "Projects",
+            SectionKind::Certifications => "Certifications",
+            SectionKind::Languages => "Languages",
+        }
+    }
+}
+
+impl fmt::Display for SectionKind {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // `pad` honours width/alignment, e.g. `{:<16}` in the report.
+        f.pad(self.as_str())
+    }
+}
+
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct SectionInfo {
-    pub name: String,
+    pub name: SectionKind,
     pub found: bool,
     pub line_count: usize,
 }
@@ -340,6 +384,40 @@ impl Finding {
     }
 }
 
+/// Letter grade for a 0-100 score. This is the only definition of the score bands:
+/// the grade label and the report's colour are both derived from it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Grade {
+    A,
+    B,
+    C,
+    D,
+    F,
+}
+
+impl Grade {
+    pub fn from_total(total: u32) -> Self {
+        match total {
+            90.. => Grade::A,
+            75..=89 => Grade::B,
+            60..=74 => Grade::C,
+            40..=59 => Grade::D,
+            _ => Grade::F,
+        }
+    }
+
+    /// Label shown next to the numeric score.
+    pub fn label(self) -> &'static str {
+        match self {
+            Grade::A => "A: ATS-friendly",
+            Grade::B => "B: Mostly fine, minor issues",
+            Grade::C => "C: Risky, several problems",
+            Grade::D => "D: Poor, significant content may be lost",
+            Grade::F => "F: ATS will likely fail to parse this",
+        }
+    }
+}
+
 /// The 0-100 ATS score.
 ///
 /// `total` and `grade` are derived from `breakdown` by [`Score::from_breakdown`];
@@ -356,7 +434,7 @@ impl Score {
         let total = breakdown.iter().map(|i| i.earned).sum();
         Self {
             total,
-            grade: crate::scoring::grade_for(total).to_string(),
+            grade: Grade::from_total(total).label().to_string(),
             breakdown,
         }
     }
@@ -366,6 +444,9 @@ impl Score {
     }
     pub fn grade(&self) -> &str {
         &self.grade
+    }
+    pub fn grade_level(&self) -> Grade {
+        Grade::from_total(self.total)
     }
     pub fn breakdown(&self) -> &[ScoreItem] {
         &self.breakdown

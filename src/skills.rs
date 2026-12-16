@@ -47,11 +47,10 @@ struct CompiledCategory {
 #[derive(Debug, Clone)]
 struct CompiledSkill {
     name: String,
-    aliases: Vec<String>,
-    alias_tip: bool,
 }
 
 /// Compiled, single-pass skill taxonomy backed by an `AhoCorasick` automaton.
+#[derive(Debug)]
 pub struct Taxonomy {
     categories: Vec<CompiledCategory>,
     patterns: Vec<PatternMeta>,
@@ -102,7 +101,6 @@ impl Taxonomy {
                     tokens.push(tok.to_string());
                 }
 
-                let mut lower_aliases = Vec::with_capacity(skill.aliases.len());
                 for alias in skill.aliases {
                     let alias_lower = alias.to_lowercase();
                     if alias_lower.is_empty() {
@@ -124,15 +122,10 @@ impl Taxonomy {
                         is_ambiguous,
                         contains_dot,
                     });
-                    lower_aliases.push(alias_lower);
                 }
 
                 skill_tokens_by_name.insert(skill.name.clone(), tokens);
-                compiled_skills.push(CompiledSkill {
-                    name: skill.name,
-                    aliases: lower_aliases,
-                    alias_tip: skill.alias_tip,
-                });
+                compiled_skills.push(CompiledSkill { name: skill.name });
             }
             categories.push(CompiledCategory {
                 name: cat.name,
@@ -232,13 +225,6 @@ impl Taxonomy {
             });
         }
 
-        // Keep compiled_skill fields used cleanly.
-        let _ = self
-            .categories
-            .first()
-            .and_then(|c| c.skills.first())
-            .map(|s| (&s.aliases, s.alias_tip));
-
         SkillsReport::from_categories(found)
     }
 }
@@ -303,7 +289,9 @@ fn is_listlike(line: &str) -> bool {
         || line.contains(';')
 }
 
-pub fn detect_skills(text: &str) -> SkillsReport {
+/// Test shorthand for detecting skills with the built-in taxonomy.
+#[cfg(test)]
+pub(crate) fn detect_skills(text: &str) -> SkillsReport {
     default_taxonomy().detect(text)
 }
 

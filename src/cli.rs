@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
     name = "ats-inspector",
     version,
     about = "See your PDF resume the way an ATS does",
-    after_help = "EXAMPLES:\n  ats-inspector resume.pdf\n  ats-inspector resume.pdf --job posting.txt --json report.json\n  ats-inspector resume.pdf --profile backend\n  ats-inspector resume.pdf --skills-file custom-skills.toml\n  ats-inspector resume.pdf --json | jq .score\n  ats-inspector resume.pdf --text-only > resume.txt"
+    after_help = "EXAMPLES:\n  ats-inspector resume.pdf\n  ats-inspector resume.pdf --job posting.txt --json report.json\n  ats-inspector resume.pdf --profile backend\n  ats-inspector resume.pdf --skills-file custom-skills.toml\n  ats-inspector resume.pdf --sections-file french-sections.toml\n  ats-inspector resume.pdf --json | jq .score\n  ats-inspector resume.pdf --text-only > resume.txt"
 )]
 pub struct Args {
     /// Path to the PDF file
@@ -35,6 +35,14 @@ pub struct Args {
     /// Optional custom TOML skill taxonomy file (replaces the built-in taxonomy)
     #[arg(long, value_name = "FILE")]
     pub skills_file: Option<PathBuf>,
+
+    /// Optional custom TOML section-header file (replaces the built-in header spellings)
+    #[arg(long, value_name = "FILE")]
+    pub sections_file: Option<PathBuf>,
+
+    /// Optional custom TOML stopwords file for job-description keywords (replaces the built-in list)
+    #[arg(long, value_name = "FILE")]
+    pub stopwords_file: Option<PathBuf>,
 
     /// Write JSON report to FILE ("-" or no value = stdout, which implies --quiet)
     #[arg(long, value_name = "FILE", num_args = 0..=1, default_missing_value = "-")]

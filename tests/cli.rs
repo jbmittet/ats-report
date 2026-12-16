@@ -31,6 +31,8 @@ fn help_documents_every_flag() {
         "--text-only",
         "--quiet",
         "--fail-under",
+        "--sections-file",
+        "--stopwords-file",
         "--version",
     ] {
         assert!(help.contains(flag), "help is missing {flag}:\n{help}");
@@ -409,4 +411,67 @@ fn no_color_flag_strips_ansi_escape_codes() {
         !stdout(&out).contains("\x1b["),
         "ANSI escape code leaked with --no-color"
     );
+}
+
+#[test]
+fn custom_sections_file_recognises_other_header_spellings() {
+    let pdf = TempPdf::from_pages(&[&[
+        "Jane Doe",
+        "jane@example.com | +1 555 010-9999",
+        "PARCOURS",
+        "Senior Engineer, Acme Corp, Jan 2020 - Present",
+        "Led the migration of twelve services to Kubernetes.",
+    ]]);
+    let experience_found = |out: &Output| -> bool {
+        let json: serde_json::Value = serde_json::from_str(&stdout(out)).expect("valid JSON");
+        json["sections"]
+            .as_array()
+            .expect("sections array")
+            .iter()
+            .any(|s| s["name"] == "Experience" && s["found"] == true)
+    };
+
+    let default_out = bin()
+        .arg(pdf.path())
+        .args(["--json", "-"])
+        .output()
+        .expect("run binary");
+    assert!(
+        default_out.status.success(),
+        "stderr: {}",
+        stderr(&default_out)
+    );
+    assert!(!experience_found(&default_out));
+
+    let sections = TempFile::with_text(
+        "[[sections]]\nkind = \"Experience\"\naliases = [\"parcours\"]\n",
+        "toml",
+    );
+    let custom_out = bin()
+        .arg(pdf.path())
+        .arg("--sections-file")
+        .arg(sections.path())
+        .args(["--json", "-"])
+        .output()
+        .expect("run binary");
+    assert!(
+        custom_out.status.success(),
+        "stderr: {}",
+        stderr(&custom_out)
+    );
+    assert!(experience_found(&custom_out));
+}
+
+#[test]
+fn invalid_sections_file_is_an_error() {
+    let pdf = TempPdf::sample();
+    let sections = TempFile::with_text("[[sections]]\nkind = \"Hobbies\"\naliases = []\n", "toml");
+    let out = bin()
+        .arg(pdf.path())
+        .arg("--sections-file")
+        .arg(sections.path())
+        .output()
+        .expect("run binary");
+    assert_eq!(out.status.code(), Some(1));
+    assert!(stderr(&out).contains("could not load section headers"));
 }

@@ -1,12 +1,12 @@
 mod cli;
 
 use anyhow::{Context, Result};
+use ats_inspector::regexes::weird_glyph_code_points;
 use ats_inspector::report::{render_report, ReportOptions};
 use ats_inspector::{inspect_file, InspectError, InspectOptions};
 use clap::Parser;
 use cli::Args;
 use colored::Colorize;
-use std::collections::BTreeSet;
 use std::io::Write;
 use std::path::Path;
 use std::process::ExitCode;
@@ -47,23 +47,20 @@ fn run(args: &Args) -> Result<ExitCode> {
         job_description,
         profile: args.profile.clone(),
         skills_file: args.skills_file.clone(),
+        sections_file: args.sections_file.clone(),
+        stopwords_file: args.stopwords_file.clone(),
     };
 
     let analysis = inspect_file(&args.pdf, &options)?;
 
     if args.text_only {
-        let private: BTreeSet<String> = analysis
-            .full_text()
-            .chars()
-            .filter(|c| ('\u{E000}'..='\u{F8FF}').contains(c))
-            .map(|c| format!("U+{:04X}", c as u32))
-            .collect();
+        let odd_glyphs = weird_glyph_code_points(analysis.full_text());
         let mut out = std::io::stdout().lock();
         writeln!(out, "{}", analysis.full_text()).ok();
-        if !private.is_empty() {
+        if !odd_glyphs.is_empty() {
             eprintln!(
-                "Private-use characters found: {}",
-                private.into_iter().collect::<Vec<_>>().join(", ")
+                "Private-use/unknown glyphs found: {}",
+                odd_glyphs.join(", ")
             );
         }
     }

@@ -4,55 +4,78 @@ use crate::models::{DocumentLength, Score, ScoreItem};
 use crate::parse::Parsed;
 use crate::thresholds::{MAX_IMAGES_WITHOUT_PENALTY, REQUIRED_SECTIONS, THIN_TEXT_WORDS};
 
+/// One score category: reads the document and parsed data, returns its points.
+type Category = fn(&Document, &Parsed) -> ScoreItem;
+
+/// Every score category, in report order. To add a category, write a [`Category`]
+/// and list it here; no existing category needs to change.
+const CATEGORIES: &[Category] = &[
+    score_extractability,
+    score_layout,
+    score_contact,
+    score_sections,
+    score_dates,
+    score_content_and_length,
+];
+
 /// Compute the 0-100 ATS score of a parsed document.
 ///
 /// Conditions shared with `checks` come from the same methods
 /// (`DocumentMetrics::flags_*`, `short_lines`, `Structure::has_usable_text`/`length`,
 /// `Parsed::missing_required_sections`), so findings and points always agree.
 pub fn compute_score(doc: &Document, parsed: &Parsed) -> Score {
+    Score::from_breakdown(
+        CATEGORIES
+            .iter()
+            .map(|category| category(doc, parsed))
+            .collect(),
+    )
+}
+
+/// Text extractability (30 points).
+fn score_extractability(doc: &Document, _parsed: &Parsed) -> ScoreItem {
     let structure = doc.structure();
     let metrics = doc.metrics();
-    let mut items: Vec<ScoreItem> = Vec::with_capacity(6);
-
-    // 1. Text extractability (30)
-    {
-        let words = structure.total_words;
-        let (base_pts, mut reason) = if !structure.has_usable_text() {
-            (
-                0,
-                "No usable text extracted (scanned/image PDF?)".to_string(),
-            )
-        } else if words < THIN_TEXT_WORDS {
-            (12, format!("Only {words} words extracted (very thin)"))
-        } else if metrics.empty_pages > 0 {
-            (
-                22,
-                format!(
-                    "{words} words, but {} page(s) yielded no text",
-                    metrics.empty_pages
-                ),
-            )
-        } else {
-            (30, "Text extracted cleanly".to_string())
-        };
-        let mut pts: u32 = base_pts;
-        if structure.encrypted {
-            pts = pts.saturating_sub(5);
-            if base_pts > 0 {
-                reason.push_str("; PDF is encrypted (-5)");
-            }
+    let words = structure.total_words;
+    let (base_pts, mut reason) = if !structure.has_usable_text() {
+        (
+            0,
+            "No usable text extracted (scanned/image PDF?)".to_string(),
+        )
+    } else if words < THIN_TEXT_WORDS {
+        (12, format!("Only {words} words extracted (very thin)"))
+    } else if metrics.empty_pages > 0 {
+        (
+            22,
+            format!(
+                "{words} words, but {} page(s) yielded no text",
+                metrics.empty_pages
+            ),
+        )
+    } else {
+        (30, "Text extracted cleanly".to_string())
+    };
+    let mut pts: u32 = base_pts;
+    if structure.encrypted {
+        pts = pts.saturating_sub(5);
+        if base_pts > 0 {
+            reason.push_str("; PDF is encrypted (-5)");
         }
-        items.push(ScoreItem::new("Text extractability", pts, 30, reason));
     }
+    ScoreItem::new("Text extractability", pts, 30, reason)
+}
 
-    // 2. Layout / reading order (20)
+/// Layout and reading order (20 points).
+fn score_layout(doc: &Document, _parsed: &Parsed) -> ScoreItem {
+    let structure = doc.structure();
+    let metrics = doc.metrics();
     if !structure.has_usable_text() || metrics.non_empty_lines == 0 {
-        items.push(ScoreItem::new(
+        ScoreItem::new(
             "Layout & reading order",
             0,
             20,
             "No readable text to evaluate layout",
-        ));
+        )
     } else {
         let mut pts: i32 = 20;
         let mut notes = vec![];
@@ -118,147 +141,126 @@ pub fn compute_score(doc: &Document, parsed: &Parsed) -> Score {
         } else {
             notes.join("; ")
         };
-        items.push(ScoreItem::new(
-            "Layout & reading order",
-            pts.max(0) as u32,
-            20,
-            reason,
-        ));
+        ScoreItem::new("Layout & reading order", pts.max(0) as u32, 20, reason)
     }
-
-    // 3. Contact info (15)
-    {
-        let contact = &parsed.contact;
-        let mut pts = 0;
-        let mut notes = vec![];
-        if contact.email.is_some() {
-            pts += 6
-        } else {
-            notes.push("no email")
-        }
-        if contact.phone.is_some() {
-            pts += 4
-        } else {
-            notes.push("no phone")
-        }
-        if contact.name_guess.is_some() {
-            pts += 3
-        } else {
-            notes.push("name not identified")
-        }
-        if contact.linkedin.is_some() || contact.github.is_some() {
-            pts += 2
-        } else {
-            notes.push("no LinkedIn/GitHub")
-        }
-        let reason = if notes.is_empty() {
-            "All contact fields found".to_string()
-        } else {
-            format!("Missing: {}", notes.join(", "))
-        };
-        items.push(ScoreItem::new("Contact info", pts, 15, reason));
-    }
-
-    // 4. Section structure (15)
-    {
-        let missing = parsed.missing_required_sections();
-        let mut pts: u32 = REQUIRED_SECTIONS
-            .iter()
-            .filter(|(name, _)| !missing.contains(name))
-            .map(|(_, points)| points)
-            .sum();
-        let has_extra = parsed.has_bonus_section();
-        if has_extra {
-            pts += 1
-        }
-        let reason = if missing.is_empty() && has_extra {
-            "Key sections recognized".to_string()
-        } else if missing.is_empty() {
-            "Key sections recognized (no Summary/Projects)".to_string()
-        } else {
-            format!("Missing headers: {}", missing.join(", "))
-        };
-        items.push(ScoreItem::new("Section structure", pts, 15, reason));
-    }
-
-    // 5. Dates (10)
-    {
-        let n = parsed.date_ranges.len();
-        let (pts, reason) = match n {
-            0 => (0, "No date ranges found".to_string()),
-            1 => (4, "Only 1 date range found".to_string()),
-            2 => (7, "2 date ranges found".to_string()),
-            _ => (10, format!("{n} date ranges found")),
-        };
-        items.push(ScoreItem::new("Dates", pts, 10, reason));
-    }
-
-    // 6. Content & length (10)
-    {
-        let mut pts: u32 = 0;
-        let mut notes = vec![];
-        let n = parsed.skills.total();
-        let cats = parsed.skills.categories().len();
-
-        match n {
-            0 => notes.push("no known skill keywords".to_string()),
-            1..=4 => {
-                pts += 3;
-                notes.push(format!("{n} skills (few)"))
-            }
-            5..=9 => {
-                pts += 4;
-                notes.push(format!("{n} skills"))
-            }
-            10..=19 => {
-                pts += 5;
-                notes.push(format!("{n} skills across {cats} categories"))
-            }
-            _ => {
-                pts += 6;
-                notes.push(format!("{n} skills across {cats} categories"))
-            }
-        }
-        match structure.length() {
-            DocumentLength::NoPages => notes.push("no pages".into()),
-            DocumentLength::Good => {
-                pts += 4;
-                notes.push("good length".into())
-            }
-            DocumentLength::Long => {
-                pts += 2;
-                notes.push(format!("{} pages (long)", structure.page_count))
-            }
-            DocumentLength::TooLong => notes.push("too long".into()),
-        }
-        items.push(ScoreItem::new(
-            "Content & length",
-            pts,
-            10,
-            notes.join("; "),
-        ));
-    }
-
-    Score::from_breakdown(items)
 }
 
-/// Letter grade shown next to the numeric score.
-pub fn grade_for(total: u32) -> &'static str {
-    match total {
-        90..=100 => "A: ATS-friendly",
-        75..=89 => "B: Mostly fine, minor issues",
-        60..=74 => "C: Risky, several problems",
-        40..=59 => "D: Poor, significant content may be lost",
-        _ => "F: ATS will likely fail to parse this",
+/// Contact info (15 points).
+fn score_contact(_doc: &Document, parsed: &Parsed) -> ScoreItem {
+    let contact = &parsed.contact;
+    let mut pts = 0;
+    let mut notes = vec![];
+    if contact.email.is_some() {
+        pts += 6
+    } else {
+        notes.push("no email")
     }
+    if contact.phone.is_some() {
+        pts += 4
+    } else {
+        notes.push("no phone")
+    }
+    if contact.name_guess.is_some() {
+        pts += 3
+    } else {
+        notes.push("name not identified")
+    }
+    if contact.linkedin.is_some() || contact.github.is_some() {
+        pts += 2
+    } else {
+        notes.push("no LinkedIn/GitHub")
+    }
+    let reason = if notes.is_empty() {
+        "All contact fields found".to_string()
+    } else {
+        format!("Missing: {}", notes.join(", "))
+    };
+    ScoreItem::new("Contact info", pts, 15, reason)
+}
+
+/// Section structure (15 points).
+fn score_sections(_doc: &Document, parsed: &Parsed) -> ScoreItem {
+    let missing = parsed.missing_required_sections();
+    let mut pts: u32 = REQUIRED_SECTIONS
+        .iter()
+        .filter(|(name, _)| !missing.contains(name))
+        .map(|(_, points)| points)
+        .sum();
+    let has_extra = parsed.has_bonus_section();
+    if has_extra {
+        pts += 1
+    }
+    let reason = if missing.is_empty() && has_extra {
+        "Key sections recognized".to_string()
+    } else if missing.is_empty() {
+        "Key sections recognized (no Summary/Projects)".to_string()
+    } else {
+        let names: Vec<&str> = missing.iter().map(|kind| kind.as_str()).collect();
+        format!("Missing headers: {}", names.join(", "))
+    };
+    ScoreItem::new("Section structure", pts, 15, reason)
+}
+
+/// Dates (10 points).
+fn score_dates(_doc: &Document, parsed: &Parsed) -> ScoreItem {
+    let n = parsed.date_ranges.len();
+    let (pts, reason) = match n {
+        0 => (0, "No date ranges found".to_string()),
+        1 => (4, "Only 1 date range found".to_string()),
+        2 => (7, "2 date ranges found".to_string()),
+        _ => (10, format!("{n} date ranges found")),
+    };
+    ScoreItem::new("Dates", pts, 10, reason)
+}
+
+/// Content and length (10 points).
+fn score_content_and_length(doc: &Document, parsed: &Parsed) -> ScoreItem {
+    let structure = doc.structure();
+    let mut pts: u32 = 0;
+    let mut notes = vec![];
+    let n = parsed.skills.total();
+    let cats = parsed.skills.categories().len();
+
+    match n {
+        0 => notes.push("no known skill keywords".to_string()),
+        1..=4 => {
+            pts += 3;
+            notes.push(format!("{n} skills (few)"))
+        }
+        5..=9 => {
+            pts += 4;
+            notes.push(format!("{n} skills"))
+        }
+        10..=19 => {
+            pts += 5;
+            notes.push(format!("{n} skills across {cats} categories"))
+        }
+        _ => {
+            pts += 6;
+            notes.push(format!("{n} skills across {cats} categories"))
+        }
+    }
+    match structure.length() {
+        DocumentLength::NoPages => notes.push("no pages".into()),
+        DocumentLength::Good => {
+            pts += 4;
+            notes.push("good length".into())
+        }
+        DocumentLength::Long => {
+            pts += 2;
+            notes.push(format!("{} pages (long)", structure.page_count))
+        }
+        DocumentLength::TooLong => notes.push("too long".into()),
+    }
+    ScoreItem::new("Content & length", pts, 10, notes.join("; "))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::document::test_support::*;
-    use crate::models::PageLayout;
-    use crate::skills::default_taxonomy;
+    use crate::models::{Grade, PageLayout};
+    use crate::vocabulary::Vocabulary;
 
     const PERFECT_RESUME: &str = "\
     John Doe
@@ -284,7 +286,7 @@ mod tests {
 
     /// Runs the real pipeline stages on a document and scores it.
     fn score_doc(doc: &Document) -> Score {
-        let parsed = Parsed::from_document(doc, default_taxonomy(), None);
+        let parsed = Parsed::from_document(doc, &Vocabulary::builtin(), None);
         compute_score(doc, &parsed)
     }
 
@@ -407,20 +409,38 @@ mod tests {
         ]);
         assert_eq!(score.breakdown()[1].earned, 30);
         assert_eq!(score.total(), 80);
-        assert_eq!(score.grade(), grade_for(80));
+        assert_eq!(score.grade(), Grade::from_total(80).label());
     }
 
     #[test]
     fn grades_follow_the_documented_boundaries() {
-        assert_eq!(grade_for(100), "A: ATS-friendly");
-        assert_eq!(grade_for(90), "A: ATS-friendly");
-        assert_eq!(grade_for(89), "B: Mostly fine, minor issues");
-        assert_eq!(grade_for(75), "B: Mostly fine, minor issues");
-        assert_eq!(grade_for(74), "C: Risky, several problems");
-        assert_eq!(grade_for(60), "C: Risky, several problems");
-        assert_eq!(grade_for(59), "D: Poor, significant content may be lost");
-        assert_eq!(grade_for(40), "D: Poor, significant content may be lost");
-        assert_eq!(grade_for(39), "F: ATS will likely fail to parse this");
-        assert_eq!(grade_for(0), "F: ATS will likely fail to parse this");
+        assert_eq!(Grade::from_total(100).label(), "A: ATS-friendly");
+        assert_eq!(Grade::from_total(90).label(), "A: ATS-friendly");
+        assert_eq!(
+            Grade::from_total(89).label(),
+            "B: Mostly fine, minor issues"
+        );
+        assert_eq!(
+            Grade::from_total(75).label(),
+            "B: Mostly fine, minor issues"
+        );
+        assert_eq!(Grade::from_total(74).label(), "C: Risky, several problems");
+        assert_eq!(Grade::from_total(60).label(), "C: Risky, several problems");
+        assert_eq!(
+            Grade::from_total(59).label(),
+            "D: Poor, significant content may be lost"
+        );
+        assert_eq!(
+            Grade::from_total(40).label(),
+            "D: Poor, significant content may be lost"
+        );
+        assert_eq!(
+            Grade::from_total(39).label(),
+            "F: ATS will likely fail to parse this"
+        );
+        assert_eq!(
+            Grade::from_total(0).label(),
+            "F: ATS will likely fail to parse this"
+        );
     }
 }

@@ -5,6 +5,31 @@ use crate::profiles::Profile;
 use crate::regexes::DATE_RANGE_RE;
 use crate::skills::Taxonomy;
 
+/// Everything a check may read. Checks never modify it; they report by pushing findings.
+struct CheckContext<'a> {
+    doc: &'a Document,
+    parsed: &'a Parsed,
+    taxonomy: &'a Taxonomy,
+    profile: Option<&'a Profile>,
+}
+
+/// One rule (or a small group of closely related rules).
+type Check = fn(&CheckContext, &mut Vec<Finding>);
+
+/// Every check, in report order. To add a rule, write a [`Check`] and list it here;
+/// no existing check needs to change.
+const CHECKS: &[Check] = &[
+    check_extractability,
+    check_pages,
+    check_layout,
+    check_contact,
+    check_sections,
+    check_dates,
+    check_length,
+    check_literal_alias_tips,
+    check_profile_coverage,
+];
+
 /// Produce every finding for a parsed document.
 ///
 /// Every rule that also affects the score reads its condition from the same
@@ -16,11 +41,22 @@ pub fn run_checks(
     taxonomy: &Taxonomy,
     profile: Option<&Profile>,
 ) -> Vec<Finding> {
+    let ctx = CheckContext {
+        doc,
+        parsed,
+        taxonomy,
+        profile,
+    };
     let mut out = Vec::new();
-    let structure = doc.structure();
-    let metrics = doc.metrics();
+    for check in CHECKS {
+        check(&ctx, &mut out);
+    }
+    out
+}
 
-    // Extractability
+/// Encryption, (almost) no extractable text, and embedded images.
+fn check_extractability(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    let structure = ctx.doc.structure();
     if structure.encrypted {
         out.push(Finding::warning(
             "PDF is encrypted/protected; some ATS parsers fail on protected files.",
@@ -40,9 +76,11 @@ pub fn run_checks(
             structure.image_count
         )));
     }
+}
 
-    // Per-page issues
-    for p in doc.pages() {
+/// Pages classified as empty or suspicious.
+fn check_pages(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    for p in ctx.doc.pages() {
         let page = p.page;
         match p.status {
             PageStatus::Empty => out.push(Finding::warning(format!(
@@ -69,8 +107,12 @@ pub fn run_checks(
             PageStatus::Ok => {}
         }
     }
+}
 
-    // Layout (document-wide)
+/// Document-wide layout signals: columns, reading order, tiny text, short lines,
+/// letter-spaced headers and odd glyphs.
+fn check_layout(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    let metrics = ctx.doc.metrics();
     if metrics.flags_multi_column() {
         out.push(Finding::warning(format!(
             "Multi-column layout detected on {} page(s) via PDF geometry; ATS parsers may interleave columns out of order.",
@@ -95,23 +137,23 @@ pub fn run_checks(
             metrics.short_line_ratio * 100.0
         )));
     }
-
     if metrics.flags_spaced_headers() {
         out.push(Finding::warning(format!(
             "{} letter-spaced header(s) detected (e.g. 'E X P E R I E N C E'). ATS won't recognize these as section titles.",
             metrics.spaced_header_count
         )));
     }
-
     if metrics.flags_odd_glyphs() {
         out.push(Finding::warning(format!(
             "{} private-use/unknown glyphs found (icon fonts or failed decoding). They appear as garbage to an ATS.",
             metrics.weird_glyph_count
         )));
     }
+}
 
-    // Contact
-    let contact = &parsed.contact;
+/// Missing contact fields, and an email placed too deep in the document.
+fn check_contact(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    let contact = &ctx.parsed.contact;
     if contact.email.is_none() {
         out.push(Finding::error(
             "No email address found. An ATS may be unable to create a candidate profile.",
@@ -127,9 +169,9 @@ pub fn run_checks(
             "Could not identify a name in the first lines. Put your name alone on the first line.",
         ));
     }
-    // Contact info positioned too deep in the document?
     if let Some(email) = &contact.email {
-        let head: String = doc
+        let head: String = ctx
+            .doc
             .full_text()
             .lines()
             .take(12)
@@ -139,58 +181,60 @@ pub fn run_checks(
             out.push(Finding::warning("Email is not in the first lines of the document; some parsers only scan the header area."));
         }
     }
+}
 
-    // Sections
-    for name in parsed.missing_required_sections() {
+/// Required section headers that were not found.
+fn check_sections(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    for name in ctx.parsed.missing_required_sections() {
         out.push(Finding::warning(format!(
             "No standard '{name}' header found; the ATS may not categorize that content."
         )));
     }
+}
 
-    if parsed.date_ranges.is_empty() {
+fn check_dates(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    if ctx.parsed.date_ranges.is_empty() {
         out.push(Finding::warning("No date ranges (e.g. 'Jan 2020 - Present') found; ATS can't compute years of experience."));
     }
+}
 
-    // Length
+fn check_length(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    let structure = ctx.doc.structure();
     if structure.length() == DocumentLength::TooLong {
         out.push(Finding::warning(format!(
             "{} pages: unusually long for a resume.",
             structure.page_count
         )));
     }
-
-    // Role-agnostic literal-matching alias tip (for any skill configured with `alias_tip = true`
-    // where only a single spelling appears in the resume).
-    out.extend(check_literal_alias_tips(parsed, taxonomy));
-
-    // Optional role-specific profile coverage advice (opt-in via `--profile <name>`).
-    if let Some(prof) = profile {
-        out.extend(check_profile_coverage(parsed, prof));
-    }
-
-    out
 }
 
-fn check_literal_alias_tips(parsed: &Parsed, taxonomy: &Taxonomy) -> Option<Finding> {
-    let aliased: Vec<&str> = parsed
+/// Role-agnostic literal-matching tip, for any skill configured with `alias_tip = true`
+/// where only a single spelling appears in the resume.
+fn check_literal_alias_tips(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    let aliased: Vec<&str> = ctx
+        .parsed
         .skills
         .categories()
         .iter()
         .flat_map(|c| c.skills.iter())
-        .filter(|h| taxonomy.has_alias_tip(&h.name) && h.matched_aliases.len() <= 1)
+        .filter(|h| ctx.taxonomy.has_alias_tip(&h.name) && h.matched_aliases.len() <= 1)
         .map(|h| h.name.as_str())
         .collect();
 
-    (!aliased.is_empty()).then(|| {
-        Finding::info(format!(
+    if !aliased.is_empty() {
+        out.push(Finding::info(format!(
             "Tip: ATS matching is literal. Consider listing both spellings once (e.g. 'Kubernetes / K8s', 'Next.js / NextJS') for: {}.",
             aliased.join(", ")
-        ))
-    })
+        )));
+    }
 }
 
-fn check_profile_coverage(parsed: &Parsed, profile: &Profile) -> Option<Finding> {
-    let skills = &parsed.skills;
+/// Optional role-specific coverage advice (opt-in via `--profile <name>`).
+fn check_profile_coverage(ctx: &CheckContext, out: &mut Vec<Finding>) {
+    let Some(profile) = ctx.profile else {
+        return;
+    };
+    let skills = &ctx.parsed.skills;
     let matched_in_profile: usize = skills
         .categories()
         .iter()
@@ -210,13 +254,13 @@ fn check_profile_coverage(parsed: &Parsed, profile: &Profile) -> Option<Finding>
         }
     }
 
-    (!gaps.is_empty()).then(|| {
-        Finding::info(format!(
+    if !gaps.is_empty() {
+        out.push(Finding::info(format!(
             "{} profile detected ({matched_in_profile} matching skills) but no mention of: {}. ATS keyword filters often look for these explicitly.",
             profile.display_name,
             gaps.join(", ")
-        ))
-    })
+        )));
+    }
 }
 
 pub fn extract_date_ranges(text: &str) -> Vec<String> {
@@ -232,8 +276,9 @@ mod tests {
     use crate::document::test_support::*;
     use crate::models::{Contact, PageLayout};
     use crate::scoring::compute_score;
-    use crate::sections::detect_sections;
+    use crate::sections::default_sections;
     use crate::skills::{default_taxonomy, detect_skills};
+    use crate::vocabulary::Vocabulary;
 
     /// A resume that should trigger no findings at all.
     const CLEAN: &str = "\
@@ -252,7 +297,7 @@ Rust, Python, Docker, Redis
 Strong written and verbal communication with distributed teams.";
 
     fn parse(doc: &Document) -> Parsed {
-        Parsed::from_document(doc, default_taxonomy(), None)
+        Parsed::from_document(doc, &Vocabulary::builtin(), None)
     }
 
     fn check(doc: &Document, parsed: &Parsed) -> Vec<Finding> {
@@ -407,7 +452,7 @@ Epsilon";
     fn missing_key_sections_warn() {
         let doc = document_from_text(CLEAN);
         let mut parsed = parse(&doc);
-        parsed.sections = detect_sections("SKILLS\nRust\n");
+        parsed.sections = default_sections().detect_sections("SKILLS\nRust\n");
         let findings = check(&doc, &parsed);
         assert!(has(&findings, "No standard 'Experience' header"));
         assert!(has(&findings, "No standard 'Education' header"));

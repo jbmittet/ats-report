@@ -1,0 +1,90 @@
+# Section-header spellings recognised for each canonical resume section.
+#
+# `kind` must be one of: Summary, Experience, Education, Skills, Projects,
+# Certifications, Languages. Aliases are matched case-insensitively against a
+# whole header line (decorations such as "—", "•" or a trailing ":" are ignored)
+# and may have at most 4 words.
+#
+# Replace this list at runtime with `--sections-file <FILE>`, for example to
+# recognise headers in another language.
+
+[[sections]]
+kind = "Summary"
+aliases = [
+    "summary",
+    "professional summary",
+    "executive summary",
+    "profile",
+    "professional profile",
+    "objective",
+    "career objective",
+    "about me",
+    "about",
+]
+
+[[sections]]
+kind = "Experience"
+aliases = [
+    "experience",
+    "work experience",
+    "professional experience",
+    "employment history",
+    "career history",
+    "work history",
+    "employment",
+    "relevant experience",
+]
+
+[[sections]]
+kind = "Education"
+aliases = [
+    "education",
+    "academic background",
+    "academic qualifications",
+    "education & training",
+    "education and training",
+    "education & continuing training",
+    "continuing training",
+    "studies",
+    "formation",
+]
+
+[[sections]]
+kind = "Skills"
+aliases = [
+    "skills",
+    "technical skills",
+    "core competencies",
+    "competencies",
+    "key skills",
+    "skills & competencies",
+    "technologies",
+    "tech stack",
+]
+
+[[sections]]
+kind = "Projects"
+aliases = [
+    "projects",
+    "personal projects",
+    "selected projects",
+    "key projects",
+    "side projects",
+]
+
+[[sections]]
+kind = "Certifications"
+aliases = [
+    "certifications",
+    "certificates",
+    "licenses",
+    "licenses & certifications",
+    "licenses and certifications",
+    "credentials",
+]
+
+[[sections]]
+kind = "Languages"
+aliases = [
+    "languages",
+]

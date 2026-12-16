@@ -92,7 +92,6 @@ fn main() {
     let library = pdfium_dir.join(asset.lib_rel);
 
     if !library.exists() {
-        fs::create_dir_all(&pdfium_dir).expect("create PDFium output directory");
         let bytes = if let Ok(local_archive) = env::var("PDFIUM_ARCHIVE_PATH") {
             fs::read(&local_archive)
                 .unwrap_or_else(|e| panic!("read PDFIUM_ARCHIVE_PATH '{local_archive}': {e}"))
@@ -111,8 +110,20 @@ fn main() {
                 .expect("read PDFium archive");
             buf
         };
-        let mut archive = Archive::new(GzDecoder::new(bytes.as_slice()));
-        archive.unpack(&pdfium_dir).expect("unpack PDFium archive");
+        // Unpack into a staging directory and move it into place only once complete,
+        // so an interrupted build never leaves a partial library under `pdfium_dir`
+        // (which later builds would otherwise trust because the file exists).
+        let staging = out_dir.join("pdfium.partial");
+        let _ = fs::remove_dir_all(&staging);
+        fs::create_dir_all(&staging).expect("create PDFium staging directory");
+        Archive::new(GzDecoder::new(bytes.as_slice()))
+            .unpack(&staging)
+            .expect("unpack PDFium archive");
+        if !staging.join(asset.lib_rel).exists() {
+            panic!("PDFium archive did not contain {}", asset.lib_rel);
+        }
+        let _ = fs::remove_dir_all(&pdfium_dir);
+        fs::rename(&staging, &pdfium_dir).expect("move unpacked PDFium into place");
     }
 
     if !library.exists() {
@@ -125,15 +136,23 @@ fn main() {
     let expected_sha = env::var("PDFIUM_EXPECTED_SHA256")
         .ok()
         .or_else(|| asset.expected_sha256.map(str::to_string));
-    if let Some(expected) = expected_sha {
-        if !actual_sha.eq_ignore_ascii_case(expected.trim()) {
-            panic!(
-                "PDFium SHA-256 mismatch for {}: expected {}, got {}",
-                library.display(),
-                expected.trim(),
-                actual_sha
-            );
+    match expected_sha {
+        Some(expected) => {
+            if !actual_sha.eq_ignore_ascii_case(expected.trim()) {
+                panic!(
+                    "PDFium SHA-256 mismatch for {}: expected {}, got {}",
+                    library.display(),
+                    expected.trim(),
+                    actual_sha
+                );
+            }
         }
+        // Say so instead of silently skipping the integrity check.
+        None => println!(
+            "cargo:warning=No pinned SHA-256 for the PDFium library in {}; it is not integrity-checked. \
+             Set PDFIUM_EXPECTED_SHA256 (or pin it in build.rs) to verify it.",
+            asset.archive
+        ),
     }
 
     let library = fs::canonicalize(&library).unwrap_or(library);

@@ -1,8 +1,10 @@
 use crate::models::Contact;
 use crate::regexes::{EMAIL_RE, GITHUB_RE, LINKEDIN_RE, PHONE_RE, URL_RE};
-use crate::sections::detect_section_header;
+use crate::sections::SectionVocabulary;
 
-pub fn extract_contact(text: &str) -> Contact {
+/// Extract contact details. `sections` is used to avoid mistaking a section
+/// header for the candidate's name.
+pub fn extract_contact(text: &str, sections: &SectionVocabulary) -> Contact {
     let email = EMAIL_RE.find(text).map(|m| m.as_str().to_string());
     let linkedin = LINKEDIN_RE.find(text).map(|m| m.as_str().to_string());
     let github = GITHUB_RE.find(text).map(|m| m.as_str().to_string());
@@ -35,7 +37,7 @@ pub fn extract_contact(text: &str) -> Contact {
                 && l.chars().all(|ch| {
                     ch.is_alphabetic() || ch.is_whitespace() || ch == '-' || ch == '\'' || ch == '.'
                 })
-                && detect_section_header(l).is_none()
+                && sections.detect_header(l).is_none()
         })
         .map(|s| s.to_string());
 
@@ -52,6 +54,11 @@ pub fn extract_contact(text: &str) -> Contact {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::sections::default_sections;
+
+    fn extract(text: &str) -> Contact {
+        extract_contact(text, default_sections())
+    }
 
     const HEADER: &str = "\
     Jean-Baptiste Mittet
@@ -65,7 +72,7 @@ mod tests {
 
     #[test]
     fn extracts_a_typical_header_block() {
-        let c = extract_contact(HEADER);
+        let c = extract(HEADER);
         assert_eq!(c.email.as_deref(), Some("jean.mittet@example.com"));
         assert_eq!(c.linkedin.as_deref(), Some("linkedin.com/in/jbmittet"));
         assert_eq!(c.github.as_deref(), Some("github.com/jbmittet"));
@@ -81,13 +88,13 @@ mod tests {
 
     #[test]
     fn normalizes_phone_whitespace() {
-        let c = extract_contact("Jane Doe\n555\t010\t9999\n");
+        let c = extract("Jane Doe\n555\t010\t9999\n");
         assert_eq!(c.phone.as_deref(), Some("555 010 9999"));
     }
 
     #[test]
     fn rejects_phone_numbers_with_fewer_than_nine_digits() {
-        let c = extract_contact("Jane Doe\nCall me on 12-34\n");
+        let c = extract("Jane Doe\nCall me on 12-34\n");
         assert_eq!(c.phone, None);
     }
 
@@ -98,38 +105,32 @@ mod tests {
             text.push_str("filler line\n");
         }
         text.push_str("+1 555 010 9999\n");
-        assert_eq!(extract_contact(&text).phone, None);
+        assert_eq!(extract(&text).phone, None);
     }
 
     #[test]
     fn deduplicates_and_sorts_urls() {
-        let c =
-            extract_contact("Jane Doe\nhttps://b.example https://a.example https://a.example\n");
+        let c = extract("Jane Doe\nhttps://b.example https://a.example https://a.example\n");
         assert_eq!(c.urls, vec!["https://a.example", "https://b.example"]);
     }
 
     #[test]
     fn name_guess_skips_headers_emails_and_lines_with_digits() {
         let text = "EXPERIENCE\njohn@example.com\n2020 - 2024\nJane Doe\n";
-        assert_eq!(
-            extract_contact(text).name_guess.as_deref(),
-            Some("Jane Doe")
-        );
+        assert_eq!(extract(text).name_guess.as_deref(), Some("Jane Doe"));
     }
 
     #[test]
     fn name_guess_allows_hyphens_apostrophes_and_periods() {
         assert_eq!(
-            extract_contact("Anne-Marie O'Connor Jr.\n")
-                .name_guess
-                .as_deref(),
+            extract("Anne-Marie O'Connor Jr.\n").name_guess.as_deref(),
             Some("Anne-Marie O'Connor Jr.")
         );
     }
 
     #[test]
     fn missing_contact_fields_stay_none() {
-        let c = extract_contact("Summary\n2020 - 2024\njohn@example.com\n");
+        let c = extract("Summary\n2020 - 2024\njohn@example.com\n");
         assert_eq!(c.name_guess, None);
         assert_eq!(c.phone, None);
         assert_eq!(c.linkedin, None);

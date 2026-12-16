@@ -1,8 +1,9 @@
+//! The extractor contract and the fallback chain that picks between backends.
+
 use crate::models::{ExtractorKind, Finding};
-use lopdf::{Document, Object};
 use std::path::Path;
 
-use super::{extract, ExtractedPage};
+use super::{ExtractedPage, LopdfExtractor, PdfExtractExtractor, PdfiumExtractor};
 
 /// The text an extractor recovered from a PDF.
 #[derive(Debug, Clone)]
@@ -58,112 +59,6 @@ pub struct ExtractedDocument {
 pub trait PdfExtractor {
     fn kind(&self) -> ExtractorKind;
     fn extract_file(&self, path: &Path) -> Result<Extraction, String>;
-}
-
-/// Primary extractor backed by bundled PDFium (provides text, images, encryption, and bounding boxes).
-pub struct PdfiumExtractor;
-
-impl PdfExtractor for PdfiumExtractor {
-    fn kind(&self) -> ExtractorKind {
-        ExtractorKind::Pdfium
-    }
-
-    fn extract_file(&self, path: &Path) -> Result<Extraction, String> {
-        let out = extract(path)?;
-        Ok(Extraction {
-            encrypted: out.encrypted,
-            content: ExtractedContent::Pages(out.pages),
-        })
-    }
-}
-
-/// Pure-Rust per-page extractor using `lopdf`.
-pub struct LopdfExtractor;
-
-impl PdfExtractor for LopdfExtractor {
-    fn kind(&self) -> ExtractorKind {
-        ExtractorKind::Lopdf
-    }
-
-    fn extract_file(&self, path: &Path) -> Result<Extraction, String> {
-        let doc = Document::load(path).map_err(|e| e.to_string())?;
-        let pages = doc
-            .get_pages()
-            .iter()
-            .map(|(&page_no, &page_id)| ExtractedPage {
-                text: doc.extract_text(&[page_no]).unwrap_or_default(),
-                images: count_page_images(&doc, page_id),
-                layout: None,
-            })
-            .collect();
-        Ok(Extraction {
-            encrypted: doc.is_encrypted(),
-            content: ExtractedContent::Pages(pages),
-        })
-    }
-}
-
-/// Whole-document extractor using `pdf-extract` (no per-page text).
-pub struct PdfExtractExtractor;
-
-impl PdfExtractor for PdfExtractExtractor {
-    fn kind(&self) -> ExtractorKind {
-        ExtractorKind::PdfExtract
-    }
-
-    fn extract_file(&self, path: &Path) -> Result<Extraction, String> {
-        // `lopdf` supplies the page count and encryption flag that `pdf-extract` does not report.
-        let doc = Document::load(path).map_err(|e| e.to_string())?;
-        let text = pdf_extract::extract_text(path).map_err(|e| e.to_string())?;
-        Ok(Extraction {
-            encrypted: doc.is_encrypted(),
-            content: ExtractedContent::WholeDocument {
-                page_count: doc.get_pages().len(),
-                text,
-            },
-        })
-    }
-}
-
-/// Count image XObjects referenced by a page's resources.
-fn count_page_images(doc: &Document, page_id: lopdf::ObjectId) -> usize {
-    let mut count = 0;
-
-    let Ok((resource_dict, resource_ids)) = doc.get_page_resources(page_id) else {
-        return 0;
-    };
-
-    let mut dicts: Vec<&lopdf::Dictionary> = Vec::new();
-    if let Some(d) = resource_dict {
-        dicts.push(d);
-    }
-    for id in resource_ids {
-        if let Ok(d) = doc.get_dictionary(id) {
-            dicts.push(d);
-        }
-    }
-
-    for res in dicts {
-        let xobjects = match res.get(b"XObject") {
-            Ok(Object::Dictionary(d)) => Some(d),
-            Ok(Object::Reference(id)) => doc.get_dictionary(*id).ok(),
-            _ => None,
-        };
-        if let Some(xobjs) = xobjects {
-            for (_, obj) in xobjs.iter() {
-                if let Object::Reference(id) = obj {
-                    if let Ok(Object::Stream(stream)) = doc.get_object(*id) {
-                        if let Ok(Object::Name(subtype)) = stream.dict.get(b"Subtype") {
-                            if subtype.as_slice() == b"Image" {
-                                count += 1;
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-    count
 }
 
 /// Run an ordered chain of extractors.

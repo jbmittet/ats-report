@@ -1,4 +1,5 @@
 use regex::Regex;
+use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 pub static EMAIL_RE: LazyLock<Regex> =
@@ -34,6 +35,19 @@ pub static DATE_RANGE_RE: LazyLock<Regex> = LazyLock::new(|| {
 
 pub static WEIRD_GLYPH_RE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"[\u{E000}-\u{F8FF}\u{FFFD}]").unwrap());
+
+/// Distinct code points matched by [`WEIRD_GLYPH_RE`] in `text`, formatted as `U+XXXX`, in order.
+pub fn weird_glyph_code_points(text: &str) -> Vec<String> {
+    let code_points: BTreeSet<u32> = WEIRD_GLYPH_RE
+        .find_iter(text)
+        .filter_map(|m| m.as_str().chars().next())
+        .map(u32::from)
+        .collect();
+    code_points
+        .into_iter()
+        .map(|cp| format!("U+{cp:04X}"))
+        .collect()
+}
 
 // Headers like "E X P E R I E N C E" (letter-spaced)
 pub static SPACED_HEADER_RE: LazyLock<Regex> =
@@ -130,6 +144,15 @@ mod tests {
     fn weird_glyphs_include_private_use_and_replacement_char() {
         assert_eq!(WEIRD_GLYPH_RE.find_iter("\u{E000}x\u{FFFD}").count(), 2);
         assert!(!WEIRD_GLYPH_RE.is_match("plain ASCII"));
+    }
+
+    #[test]
+    fn weird_glyph_code_points_are_distinct_sorted_and_include_replacement_char() {
+        assert_eq!(
+            weird_glyph_code_points("\u{FFFD} a \u{E001}\u{E000}\u{E001}"),
+            vec!["U+E000", "U+E001", "U+FFFD"]
+        );
+        assert!(weird_glyph_code_points("plain").is_empty());
     }
 
     #[test]
