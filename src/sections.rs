@@ -34,7 +34,7 @@ static DEFAULT_SECTIONS: LazyLock<SectionVocabulary> = LazyLock::new(|| {
         .expect("built-in data/sections.toml must be valid")
 });
 
-pub fn default_sections() -> &'static SectionVocabulary {
+pub(crate) fn default_sections() -> &'static SectionVocabulary {
     &DEFAULT_SECTIONS
 }
 
@@ -61,13 +61,13 @@ impl SectionVocabulary {
     }
 
     /// Returns the canonical section if the line looks like a section header.
-    pub fn detect_header(&self, line: &str) -> Option<SectionKind> {
+    pub(crate) fn detect_header(&self, line: &str) -> Option<SectionKind> {
         self.by_alias.get(&normalize_header(line)?).copied()
     }
 
     /// Every canonical section, in canonical order, with whether a header was found
     /// and how many non-empty lines follow it (until the next header).
-    pub fn detect_sections(&self, text: &str) -> Vec<SectionInfo> {
+    pub(crate) fn detect_sections(&self, text: &str) -> Vec<SectionInfo> {
         let mut counts: BTreeMap<SectionKind, usize> = BTreeMap::new();
         let mut current: Option<SectionKind> = None;
 

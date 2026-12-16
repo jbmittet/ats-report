@@ -1,14 +1,121 @@
 use crate::models::{Analysis, Grade, PageStatus, Severity};
-use colored::Colorize;
+use std::fmt::{self, Display};
 use std::io::{self, Write};
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct ReportOptions {
     pub raw: bool,
     pub previews: bool,
+    /// Emit ANSI colour codes. Off by default. The report's colours depend on
+    /// this field alone, never on process-wide state, so callers in one process
+    /// can each choose.
+    pub color: bool,
 }
 
-pub fn bar(earned: u32, max: u32) -> String {
+/// A text style: optional bold/dimmed attributes and an optional foreground colour.
+#[derive(Debug, Clone, Copy)]
+struct Style {
+    bold: bool,
+    dimmed: bool,
+    /// ANSI foreground colour code (31 red, 32 green, ...).
+    fg: Option<u8>,
+}
+
+const PLAIN: Style = Style {
+    bold: false,
+    dimmed: false,
+    fg: None,
+};
+const BOLD: Style = Style {
+    bold: true,
+    ..PLAIN
+};
+const DIMMED: Style = Style {
+    dimmed: true,
+    ..PLAIN
+};
+const RED: Style = Style {
+    fg: Some(31),
+    ..PLAIN
+};
+const GREEN: Style = Style {
+    fg: Some(32),
+    ..PLAIN
+};
+const YELLOW: Style = Style {
+    fg: Some(33),
+    ..PLAIN
+};
+const BLUE: Style = Style {
+    fg: Some(34),
+    ..PLAIN
+};
+const CYAN: Style = Style {
+    fg: Some(36),
+    ..PLAIN
+};
+
+impl Style {
+    const fn bold(self) -> Self {
+        Self { bold: true, ..self }
+    }
+
+    /// The ANSI escape that switches this style on, e.g. `ESC[1;32m`.
+    fn escape(self) -> String {
+        let mut codes: Vec<String> = Vec::new();
+        if self.bold {
+            codes.push("1".into());
+        }
+        if self.dimmed {
+            codes.push("2".into());
+        }
+        if let Some(fg) = self.fg {
+            codes.push(fg.to_string());
+        }
+        format!("\x1b[{}m", codes.join(";"))
+    }
+
+    fn is_plain(self) -> bool {
+        !self.bold && !self.dimmed && self.fg.is_none()
+    }
+}
+
+/// Applies styles when colour is enabled, and leaves text untouched otherwise.
+#[derive(Debug, Clone, Copy)]
+struct Pen {
+    color: bool,
+}
+
+impl Pen {
+    fn paint<T: Display>(self, style: Style, text: T) -> Painted<T> {
+        Painted {
+            text,
+            style: if self.color { Some(style) } else { None },
+        }
+    }
+}
+
+/// Text with an optional style. Width and alignment (e.g. `{:<16}`) apply to the
+/// text itself, not to the escape codes around it.
+struct Painted<T> {
+    text: T,
+    style: Option<Style>,
+}
+
+impl<T: Display> Display for Painted<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self.style {
+            Some(style) if !style.is_plain() => {
+                f.write_str(&style.escape())?;
+                self.text.fmt(f)?;
+                f.write_str("\x1b[0m")
+            }
+            _ => self.text.fmt(f),
+        }
+    }
+}
+
+fn bar(earned: u32, max: u32) -> String {
     let width = 20usize;
     let filled = if max == 0 {
         0
@@ -19,19 +126,29 @@ pub fn bar(earned: u32, max: u32) -> String {
 }
 
 pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> io::Result<()> {
+    let pen = Pen { color: opts.color };
     let line = "═".repeat(64);
-    writeln!(w, "{}", line.blue())?;
-    writeln!(w, "{}", format!(" ATS VIEW OF: {}", a.file()).bold())?;
-    writeln!(w, "{}", line.blue())?;
+    writeln!(w, "{}", pen.paint(BLUE, &line))?;
+    writeln!(
+        w,
+        "{}",
+        pen.paint(BOLD, format!(" ATS VIEW OF: {}", a.file()))
+    )?;
+    writeln!(w, "{}", pen.paint(BLUE, &line))?;
 
     // ---- Score headline ----
     let score_str = format!("{}/100  {}", a.score().total(), a.score().grade());
-    let colored_score = match a.score().grade_level() {
-        Grade::A | Grade::B => score_str.green().bold(),
-        Grade::C => score_str.yellow().bold(),
-        Grade::D | Grade::F => score_str.red().bold(),
+    let score_style = match a.score().grade_level() {
+        Grade::A | Grade::B => GREEN,
+        Grade::C => YELLOW,
+        Grade::D | Grade::F => RED,
     };
-    writeln!(w, "\n{} {}", "SCORE:".bold(), colored_score)?;
+    writeln!(
+        w,
+        "\n{} {}",
+        pen.paint(BOLD, "SCORE:"),
+        pen.paint(score_style.bold(), score_str)
+    )?;
     for item in a.score().breakdown() {
         writeln!(
             w,
@@ -40,12 +157,12 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
             bar(item.earned, item.max),
             item.earned,
             item.max,
-            item.reason.dimmed()
+            pen.paint(DIMMED, &item.reason)
         )?;
     }
 
     // ---- Structure ----
-    writeln!(w, "\n{}", "── DOCUMENT ──".bold())?;
+    writeln!(w, "\n{}", pen.paint(BOLD, "── DOCUMENT ──"))?;
     writeln!(
         w,
         "  Pages: {}   Words: {}   Chars: {}   Images: {}   Encrypted: {}",
@@ -54,23 +171,23 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
         a.structure().total_chars,
         a.structure().image_count,
         if a.structure().encrypted {
-            "yes".red()
+            pen.paint(RED, "yes")
         } else {
-            "no".green()
+            pen.paint(GREEN, "no")
         }
     )?;
     writeln!(w, "  Extractor: {}", a.extractor())?;
 
     // ---- Pages ----
-    writeln!(w, "\n{}", "── PER-PAGE EXTRACTION ──".bold())?;
+    writeln!(w, "\n{}", pen.paint(BOLD, "── PER-PAGE EXTRACTION ──"))?;
     if a.pages().is_empty() {
         writeln!(w, "  (no per-page data available)")?;
     }
     for p in a.pages() {
-        let status = match p.status {
-            PageStatus::Ok => "ok".green(),
-            PageStatus::Empty => "empty".red(),
-            PageStatus::Suspicious => "suspicious".yellow(),
+        let status_style = match p.status {
+            PageStatus::Ok => GREEN,
+            PageStatus::Empty => RED,
+            PageStatus::Suspicious => YELLOW,
         };
         let layout_note = match &p.layout {
             Some(l) if l.is_multi_column() => {
@@ -88,7 +205,7 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
             p.weird_glyphs,
             p.images,
             layout_note,
-            status
+            pen.paint(status_style, p.status)
         )?;
         if opts.previews {
             let preview: Vec<&str> = p
@@ -98,18 +215,18 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
                 .take(8)
                 .collect();
             for l in preview {
-                writeln!(w, "      {}", l.dimmed())?;
+                writeln!(w, "      {}", pen.paint(DIMMED, l))?;
             }
             writeln!(w)?;
         }
     }
 
     // ---- Contact ----
-    writeln!(w, "\n{}", "── CONTACT ──".bold())?;
+    writeln!(w, "\n{}", pen.paint(BOLD, "── CONTACT ──"))?;
     let mut show = |label: &str, v: &Option<String>| -> io::Result<()> {
         match v {
-            Some(s) => writeln!(w, "  {:<10} {}", label, s.green()),
-            None => writeln!(w, "  {:<10} {}", label, "NOT FOUND".red()),
+            Some(s) => writeln!(w, "  {:<10} {}", label, pen.paint(GREEN, s)),
+            None => writeln!(w, "  {:<10} {}", label, pen.paint(RED, "NOT FOUND")),
         }
     };
     let contact = a.contact();
@@ -123,25 +240,30 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
     }
 
     // ---- Sections ----
-    writeln!(w, "\n{}", "── SECTIONS ──".bold())?;
+    writeln!(w, "\n{}", pen.paint(BOLD, "── SECTIONS ──"))?;
     for s in a.sections() {
         if s.found {
             writeln!(
                 w,
                 "  {} {:<16} ({} lines)",
-                "✓".green(),
+                pen.paint(GREEN, "✓"),
                 s.name,
                 s.line_count
             )?;
         } else {
-            writeln!(w, "  {} {:<16}", "✗".dimmed(), s.name.as_str().dimmed())?;
+            writeln!(
+                w,
+                "  {} {:<16}",
+                pen.paint(DIMMED, "✗"),
+                pen.paint(DIMMED, s.name)
+            )?;
         }
     }
 
     // ---- Dates ----
-    writeln!(w, "\n{}", "── DATE RANGES ──".bold())?;
+    writeln!(w, "\n{}", pen.paint(BOLD, "── DATE RANGES ──"))?;
     if a.date_ranges().is_empty() {
-        writeln!(w, "  {}", "none found".red())?;
+        writeln!(w, "  {}", pen.paint(RED, "none found"))?;
     } else {
         for d in a.date_ranges() {
             writeln!(w, "  {}", d)?;
@@ -149,9 +271,9 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
     }
 
     // ---- Skills ----
-    writeln!(w, "\n{}", "── SKILLS DETECTED ──".bold())?;
+    writeln!(w, "\n{}", pen.paint(BOLD, "── SKILLS DETECTED ──"))?;
     if a.skills().categories().is_empty() {
-        writeln!(w, "  {}", "no known skill keywords found".red())?;
+        writeln!(w, "  {}", pen.paint(RED, "no known skill keywords found"))?;
     } else {
         writeln!(
             w,
@@ -160,7 +282,7 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
             a.skills().categories().len()
         )?;
         for cat in a.skills().categories() {
-            writeln!(w, "  {}", cat.category.cyan())?;
+            writeln!(w, "  {}", pen.paint(CYAN, &cat.category))?;
             let list: Vec<String> = cat
                 .skills
                 .iter()
@@ -178,46 +300,65 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
 
     // ---- Job match ----
     if let Some(j) = a.job_match() {
-        writeln!(w, "\n{}", "── JOB DESCRIPTION MATCH ──".bold())?;
-        let pct = format!("{}%", j.match_percent);
-        let pct = match j.match_percent {
-            70..=100 => pct.green().bold(),
-            40..=69 => pct.yellow().bold(),
-            _ => pct.red().bold(),
+        writeln!(w, "\n{}", pen.paint(BOLD, "── JOB DESCRIPTION MATCH ──"))?;
+        let pct_style = match j.match_percent {
+            70..=100 => GREEN,
+            40..=69 => YELLOW,
+            _ => RED,
         };
         writeln!(
             w,
             "  Skill match: {} ({} of {} required skills)",
-            pct,
+            pen.paint(pct_style.bold(), format!("{}%", j.match_percent)),
             j.matched.len(),
             j.required_skills.len()
         )?;
         if !j.matched.is_empty() {
-            writeln!(w, "  {} {}", "Matched:".green(), j.matched.join(", "))?;
+            writeln!(
+                w,
+                "  {} {}",
+                pen.paint(GREEN, "Matched:"),
+                j.matched.join(", ")
+            )?;
         }
         if !j.missing.is_empty() {
-            writeln!(w, "  {} {}", "Missing:".red(), j.missing.join(", "))?;
+            writeln!(
+                w,
+                "  {} {}",
+                pen.paint(RED, "Missing:"),
+                j.missing.join(", ")
+            )?;
         }
         if !j.other_missing_keywords.is_empty() {
             writeln!(
                 w,
                 "  {} {}",
-                "Other JD keywords not in resume:".yellow(),
+                pen.paint(YELLOW, "Other JD keywords not in resume:"),
                 j.other_missing_keywords.join(", ")
             )?;
         }
     }
 
     // ---- Findings ----
-    writeln!(w, "\n{}", "── FINDINGS ──".bold())?;
+    writeln!(w, "\n{}", pen.paint(BOLD, "── FINDINGS ──"))?;
     if a.findings().is_empty() {
-        writeln!(w, "  {}", "No issues detected.".green())?;
+        writeln!(w, "  {}", pen.paint(GREEN, "No issues detected."))?;
     }
     for f in a.findings() {
         match f.severity {
-            Severity::Error => writeln!(w, "  {} {}", "✗".red().bold(), f.message.red())?,
-            Severity::Warning => writeln!(w, "  {} {}", "⚠".yellow().bold(), f.message.yellow())?,
-            Severity::Info => writeln!(w, "  {} {}", "ℹ".cyan(), f.message)?,
+            Severity::Error => writeln!(
+                w,
+                "  {} {}",
+                pen.paint(RED.bold(), "✗"),
+                pen.paint(RED, &f.message)
+            )?,
+            Severity::Warning => writeln!(
+                w,
+                "  {} {}",
+                pen.paint(YELLOW.bold(), "⚠"),
+                pen.paint(YELLOW, &f.message)
+            )?,
+            Severity::Info => writeln!(w, "  {} {}", pen.paint(CYAN, "ℹ"), f.message)?,
         }
     }
 
@@ -226,10 +367,10 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
         writeln!(
             w,
             "\n{}",
-            "── RAW EXTRACTED TEXT (what the ATS ingests) ──".bold()
+            pen.paint(BOLD, "── RAW EXTRACTED TEXT (what the ATS ingests) ──")
         )?;
         for p in a.pages() {
-            writeln!(w, "{}", format!("[page {}]", p.page).dimmed())?;
+            writeln!(w, "{}", pen.paint(DIMMED, format!("[page {}]", p.page)))?;
             writeln!(w, "{}", p.text)?;
             writeln!(w)?;
         }
@@ -238,12 +379,12 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
         }
     }
 
-    writeln!(w, "\n{}", line.blue())
+    writeln!(w, "\n{}", pen.paint(BLUE, &line))
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{bar, render_report, ReportOptions};
+    use super::{bar, render_report, Pen, ReportOptions, GREEN};
     use crate::analyze_extracted;
     use crate::document::test_support::{extracted, page_with_layout};
     use crate::models::PageLayout;
@@ -289,5 +430,44 @@ mod tests {
         assert!(output.contains("3 skills across 3 categories"));
         assert!(!output.contains("frontend"));
         assert!(output.contains("2 columns"));
+        assert!(!output.contains('\x1b'), "colour is off by default");
+    }
+
+    #[test]
+    fn colour_is_chosen_by_the_options_alone() {
+        let a = analyze_extracted(
+            "sample.pdf".into(),
+            extracted(
+                vec![page_with_layout("Skills: Rust", PageLayout::default())],
+                false,
+            ),
+            &Vocabulary::builtin(),
+            None,
+            None,
+        );
+        let render = |color: bool| {
+            let mut buf = Vec::new();
+            let opts = ReportOptions {
+                color,
+                ..ReportOptions::default()
+            };
+            render_report(&a, &opts, &mut buf).unwrap();
+            String::from_utf8(buf).unwrap()
+        };
+        let colored = render(true);
+        assert!(colored.contains("\x1b[1mSCORE:\x1b[0m"), "{colored}");
+        assert!(colored.contains("\x1b[2m✗\x1b[0m"));
+        assert!(!render(false).contains('\x1b'));
+    }
+
+    #[test]
+    fn padding_applies_to_the_text_inside_the_colour_codes() {
+        let pen = Pen { color: true };
+        assert_eq!(
+            format!("[{:<6}]", pen.paint(GREEN.bold(), "ok")),
+            "[\x1b[1;32mok    \x1b[0m]"
+        );
+        let plain = Pen { color: false };
+        assert_eq!(format!("[{:<6}]", plain.paint(GREEN, "ok")), "[ok    ]");
     }
 }

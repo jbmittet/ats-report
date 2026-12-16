@@ -17,13 +17,13 @@ required-features = ["cli"]
 default = ["cli"]
 # Dependencies only the command-line binary needs. Library users can opt out
 # with `default-features = false`.
-cli = ["dep:anyhow", "dep:clap"]
+cli = ["dep:anyhow", "dep:clap", "dep:colored"]
 
 [dependencies]
 aho-corasick = "1"
 anyhow = { version = "1", optional = true }
 clap = { version = "4", features = ["derive"], optional = true }
-colored = "2"
+colored = { version = "2", optional = true }
 lopdf = "0.34"
 pdf-extract = "0.7"
 pdfium-render = { version = "0.8", features = ["thread_safe"] }

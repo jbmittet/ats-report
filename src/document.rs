@@ -145,6 +145,9 @@ pub(crate) mod test_support {
     use crate::extract::{ExtractedContent, ExtractedDocument, ExtractedPage};
     use crate::models::{ExtractorKind, PageLayout};
 
+    /// A realistic, ATS-friendly resume; the CLI tests use the same file.
+    pub const SAMPLE_RESUME: &str = include_str!("../tests/fixtures/sample_resume.txt");
+
     pub fn page(text: &str) -> ExtractedPage {
         ExtractedPage {
             text: text.to_string(),

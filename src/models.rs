@@ -8,86 +8,90 @@ use crate::thresholds::{
     MIN_USABLE_WORDS,
 };
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-#[serde(rename_all = "snake_case")]
-pub enum PageStatus {
-    #[default]
-    Ok,
-    Empty,
-    Suspicious,
-}
-
-impl PageStatus {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            PageStatus::Ok => "ok",
-            PageStatus::Empty => "empty",
-            PageStatus::Suspicious => "suspicious",
+/// Defines a fieldless enum whose variants each have one text name. `as_str`,
+/// `Display` and the serde form are all generated from that name, so the JSON
+/// output and the human report can never spell a variant differently.
+macro_rules! named_enum {
+    (
+        $(#[$meta:meta])*
+        $vis:vis enum $name:ident {
+            $( $(#[$variant_meta:meta])* $variant:ident => $text:literal ),+ $(,)?
         }
-    }
-}
-
-impl fmt::Display for PageStatus {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
-#[serde(rename_all = "snake_case")]
-pub enum Severity {
-    Error,
-    Warning,
-    Info,
-}
-
-impl Severity {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Severity::Error => "error",
-            Severity::Warning => "warning",
-            Severity::Info => "info",
+    ) => {
+        $(#[$meta])*
+        #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+        $vis enum $name {
+            $( $(#[$variant_meta])* $variant ),+
         }
-    }
-}
 
-impl fmt::Display for Severity {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
+        impl $name {
+            /// Every variant, in declaration order.
+            pub const ALL: [$name; [$($text),+].len()] = [$($name::$variant),+];
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub enum ExtractorKind {
-    #[default]
-    #[serde(rename = "PDFium")]
-    Pdfium,
-    #[serde(rename = "lopdf")]
-    Lopdf,
-    #[serde(rename = "pdf-extract")]
-    PdfExtract,
-}
-
-impl ExtractorKind {
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            ExtractorKind::Pdfium => "PDFium",
-            ExtractorKind::Lopdf => "lopdf",
-            ExtractorKind::PdfExtract => "pdf-extract",
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $( $name::$variant => $text ),+
+                }
+            }
         }
+
+        impl fmt::Display for $name {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                // `pad` honours width/alignment, e.g. `{:<16}` in the report.
+                f.pad(self.as_str())
+            }
+        }
+
+        impl Serialize for $name {
+            fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+                serializer.serialize_str(self.as_str())
+            }
+        }
+
+        impl<'de> Deserialize<'de> for $name {
+            fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+                let text = String::deserialize(deserializer)?;
+                Self::ALL
+                    .into_iter()
+                    .find(|variant| variant.as_str() == text)
+                    .ok_or_else(|| serde::de::Error::unknown_variant(&text, &[$($text),+]))
+            }
+        }
+    };
+}
+
+named_enum! {
+    #[derive(Default)]
+    pub enum PageStatus {
+        #[default]
+        Ok => "ok",
+        Empty => "empty",
+        Suspicious => "suspicious",
     }
 }
 
-impl fmt::Display for ExtractorKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
+named_enum! {
+    pub enum Severity {
+        Error => "error",
+        Warning => "warning",
+        Info => "info",
+    }
+}
+
+named_enum! {
+    #[derive(Default)]
+    pub enum ExtractorKind {
+        #[default]
+        Pdfium => "PDFium",
+        Lopdf => "lopdf",
+        PdfExtract => "pdf-extract",
     }
 }
 
 /// The complete result of inspecting one PDF.
 ///
 /// It is assembled exactly once, from the outputs of every pipeline stage, by
-/// [`Analysis::new`]. Its fields are private, so the values derived from one
+/// `Analysis::new`. Its fields are private, so the values derived from one
 /// another (word counts, skill totals, score total, ...) cannot drift apart.
 /// The JSON form is flat: the document and parsed fields sit at the top level.
 #[derive(Serialize, Debug, Clone)]
@@ -102,7 +106,12 @@ pub struct Analysis {
 
 impl Analysis {
     /// Assemble the final analysis. `findings` are appended after the extraction notices.
-    pub fn new(document: Document, parsed: Parsed, findings: Vec<Finding>, score: Score) -> Self {
+    pub(crate) fn new(
+        document: Document,
+        parsed: Parsed,
+        findings: Vec<Finding>,
+        score: Score,
+    ) -> Self {
         let findings = document.notices().iter().cloned().chain(findings).collect();
         Self {
             document,
@@ -112,12 +121,6 @@ impl Analysis {
         }
     }
 
-    pub fn document(&self) -> &Document {
-        &self.document
-    }
-    pub fn parsed(&self) -> &Parsed {
-        &self.parsed
-    }
     pub fn file(&self) -> &str {
         self.document.file()
     }
@@ -154,6 +157,12 @@ impl Analysis {
     pub fn score(&self) -> &Score {
         &self.score
     }
+
+    /// Distinct private-use or unknown glyphs in the extracted text, as sorted
+    /// `U+XXXX` code points (the characters counted as odd glyphs).
+    pub fn weird_glyph_code_points(&self) -> Vec<String> {
+        crate::regexes::weird_glyph_code_points(self.full_text())
+    }
 }
 
 #[derive(Serialize, Deserialize, Debug, Clone, Default)]
@@ -167,7 +176,7 @@ pub struct Structure {
 
 /// How a resume's page count compares with the recommended length.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum DocumentLength {
+pub(crate) enum DocumentLength {
     NoPages,
     Good,
     Long,
@@ -176,11 +185,11 @@ pub enum DocumentLength {
 
 impl Structure {
     /// True when enough text was extracted for an ATS to work with.
-    pub fn has_usable_text(&self) -> bool {
+    pub(crate) fn has_usable_text(&self) -> bool {
         self.total_words >= MIN_USABLE_WORDS
     }
 
-    pub fn length(&self) -> DocumentLength {
+    pub(crate) fn length(&self) -> DocumentLength {
         match self.page_count {
             0 => DocumentLength::NoPages,
             n if n <= MAX_GOOD_PAGES => DocumentLength::Good,
@@ -201,11 +210,11 @@ pub struct PageLayout {
 }
 
 impl PageLayout {
-    pub fn is_multi_column(&self) -> bool {
+    pub(crate) fn is_multi_column(&self) -> bool {
         self.estimated_columns >= MIN_COLUMNS_FOR_MULTI_COLUMN
     }
 
-    pub fn has_reading_order_jumps(&self) -> bool {
+    pub(crate) fn has_reading_order_jumps(&self) -> bool {
         self.reading_order_jumps >= MIN_READING_ORDER_JUMPS
     }
 }
@@ -234,47 +243,18 @@ pub struct Contact {
     pub urls: Vec<String>,
 }
 
-/// Canonical resume sections. Serialized as the section name, e.g. `"Experience"`.
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum SectionKind {
-    Summary,
-    Experience,
-    Education,
-    Skills,
-    Projects,
-    Certifications,
-    Languages,
-}
-
-impl SectionKind {
-    /// Every section, in the canonical order used by reports.
-    pub const ALL: [SectionKind; 7] = [
-        SectionKind::Summary,
-        SectionKind::Experience,
-        SectionKind::Education,
-        SectionKind::Skills,
-        SectionKind::Projects,
-        SectionKind::Certifications,
-        SectionKind::Languages,
-    ];
-
-    pub fn as_str(self) -> &'static str {
-        match self {
-            SectionKind::Summary => "Summary",
-            SectionKind::Experience => "Experience",
-            SectionKind::Education => "Education",
-            SectionKind::Skills => "Skills",
-            SectionKind::Projects => "Projects",
-            SectionKind::Certifications => "Certifications",
-            SectionKind::Languages => "Languages",
-        }
-    }
-}
-
-impl fmt::Display for SectionKind {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        // `pad` honours width/alignment, e.g. `{:<16}` in the report.
-        f.pad(self.as_str())
+named_enum! {
+    /// Canonical resume sections, in the order used by reports. Serialized as the
+    /// section name, e.g. `"Experience"`.
+    #[derive(PartialOrd, Ord, Hash)]
+    pub enum SectionKind {
+        Summary => "Summary",
+        Experience => "Experience",
+        Education => "Education",
+        Skills => "Skills",
+        Projects => "Projects",
+        Certifications => "Certifications",
+        Languages => "Languages",
     }
 }
 
@@ -287,7 +267,7 @@ pub struct SectionInfo {
 
 /// Skills found in a text, grouped by category.
 ///
-/// `total` and `all` are derived from `categories` by [`SkillsReport::from_categories`];
+/// `total` and `all` are derived from `categories` by `SkillsReport::from_categories`;
 /// the fields are private so the three can never disagree.
 #[derive(Serialize, Debug, Clone, Default)]
 pub struct SkillsReport {
@@ -299,7 +279,7 @@ pub struct SkillsReport {
 
 impl SkillsReport {
     /// Build a report from its categories; empty categories are dropped.
-    pub fn from_categories(categories: Vec<SkillCategory>) -> Self {
+    pub(crate) fn from_categories(categories: Vec<SkillCategory>) -> Self {
         let categories: Vec<SkillCategory> = categories
             .into_iter()
             .filter(|c| !c.skills.is_empty())
@@ -364,19 +344,19 @@ pub struct Finding {
 }
 
 impl Finding {
-    pub fn error(message: impl Into<String>) -> Self {
+    pub(crate) fn error(message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Error,
             message: message.into(),
         }
     }
-    pub fn warning(message: impl Into<String>) -> Self {
+    pub(crate) fn warning(message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Warning,
             message: message.into(),
         }
     }
-    pub fn info(message: impl Into<String>) -> Self {
+    pub(crate) fn info(message: impl Into<String>) -> Self {
         Self {
             severity: Severity::Info,
             message: message.into(),
@@ -387,7 +367,7 @@ impl Finding {
 /// Letter grade for a 0-100 score. This is the only definition of the score bands:
 /// the grade label and the report's colour are both derived from it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Grade {
+pub(crate) enum Grade {
     A,
     B,
     C,
@@ -420,7 +400,7 @@ impl Grade {
 
 /// The 0-100 ATS score.
 ///
-/// `total` and `grade` are derived from `breakdown` by [`Score::from_breakdown`];
+/// `total` and `grade` are derived from `breakdown` by `Score::from_breakdown`;
 /// the fields are private so they can never disagree.
 #[derive(Serialize, Debug, Clone)]
 pub struct Score {
@@ -430,7 +410,7 @@ pub struct Score {
 }
 
 impl Score {
-    pub fn from_breakdown(breakdown: Vec<ScoreItem>) -> Self {
+    pub(crate) fn from_breakdown(breakdown: Vec<ScoreItem>) -> Self {
         let total = breakdown.iter().map(|i| i.earned).sum();
         Self {
             total,
@@ -445,7 +425,7 @@ impl Score {
     pub fn grade(&self) -> &str {
         &self.grade
     }
-    pub fn grade_level(&self) -> Grade {
+    pub(crate) fn grade_level(&self) -> Grade {
         Grade::from_total(self.total)
     }
     pub fn breakdown(&self) -> &[ScoreItem] {
@@ -463,12 +443,47 @@ pub struct ScoreItem {
 
 impl ScoreItem {
     /// `earned` is capped at `max`.
-    pub fn new(category: &str, earned: u32, max: u32, reason: impl Into<String>) -> Self {
+    pub(crate) fn new(category: &str, earned: u32, max: u32, reason: impl Into<String>) -> Self {
         Self {
             category: category.to_string(),
             earned: earned.min(max),
             max,
             reason: reason.into(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn named_enums_use_one_name_for_text_json_and_parsing() {
+        for kind in ExtractorKind::ALL {
+            let json = serde_json::to_string(&kind).unwrap();
+            assert_eq!(json, format!("\"{}\"", kind.as_str()));
+            assert_eq!(kind.to_string(), kind.as_str());
+            assert_eq!(serde_json::from_str::<ExtractorKind>(&json).unwrap(), kind);
+        }
+        assert_eq!(
+            serde_json::to_string(&PageStatus::Suspicious).unwrap(),
+            "\"suspicious\""
+        );
+        assert_eq!(
+            serde_json::to_string(&Severity::Warning).unwrap(),
+            "\"warning\""
+        );
+        assert_eq!(
+            serde_json::to_string(&SectionKind::Experience).unwrap(),
+            "\"Experience\""
+        );
+        assert_eq!(format!("{:<6}|", Severity::Info), "info  |");
+    }
+
+    #[test]
+    fn unknown_names_are_rejected_with_the_valid_ones_listed() {
+        let err = serde_json::from_str::<SectionKind>("\"Hobbies\"").unwrap_err();
+        assert!(err.to_string().contains("Hobbies"), "{err}");
+        assert!(err.to_string().contains("Experience"), "{err}");
     }
 }

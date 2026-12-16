@@ -1,10 +1,10 @@
 use serde::Serialize;
 
-use crate::checks::extract_date_ranges;
 use crate::contact::extract_contact;
 use crate::document::Document;
 use crate::job::job_match;
 use crate::models::{Contact, JobMatch, SectionInfo, SectionKind, SkillsReport};
+use crate::regexes::DATE_RANGE_RE;
 use crate::thresholds::{BONUS_SECTIONS, REQUIRED_SECTIONS};
 use crate::vocabulary::Vocabulary;
 
@@ -61,6 +61,14 @@ impl Parsed {
     }
 }
 
+/// Every date range such as "Jan 2020 - Present", in document order.
+fn extract_date_ranges(text: &str) -> Vec<String> {
+    DATE_RANGE_RE
+        .find_iter(text)
+        .map(|m| m.as_str().trim().to_string())
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +93,20 @@ mod tests {
                 SectionKind::Skills
             ]
         );
+    }
+
+    #[test]
+    fn extract_date_ranges_handles_common_formats() {
+        let dates =
+            extract_date_ranges("Jan 2020 - Present\nMar 2018 – Dec 2019\nSept 2014 to Jun 2017\n");
+        assert_eq!(
+            dates,
+            vec![
+                "Jan 2020 - Present",
+                "Mar 2018 – Dec 2019",
+                "Sept 2014 to Jun 2017"
+            ]
+        );
+        assert!(extract_date_ranges("no dates here").is_empty());
     }
 }

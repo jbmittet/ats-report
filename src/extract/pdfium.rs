@@ -1,6 +1,7 @@
 //! Bundled PDFium: installing and binding the shared library, and the PDFium extractor.
 
 use pdfium_render::prelude::*;
+use std::ffi::OsString;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -12,25 +13,53 @@ static PDFIUM_LIB_BYTES: &[u8] = include_bytes!(env!("PDFIUM_SO_PATH"));
 const PDFIUM_LIB_NAME: &str = env!("PDFIUM_LIB_NAME");
 const PDFIUM_SHA256: &str = env!("PDFIUM_SHA256");
 
+/// Where [`PdfiumExtractor`] loads the PDFium shared library from.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum PdfiumLibrary {
+    /// The copy embedded in this binary, installed (and verified) under `cache_dir`.
+    Bundled { cache_dir: PathBuf },
+    /// An existing PDFium shared library.
+    Path(PathBuf),
+}
+
+impl PdfiumLibrary {
+    /// `PDFIUM_LIB_PATH` if it is set, otherwise the bundled copy in the
+    /// platform's cache directory. This is the only place the PDFium backend
+    /// reads the process environment.
+    pub fn from_env() -> Self {
+        Self::from_vars(|key| std::env::var_os(key))
+    }
+
+    fn from_vars(var: impl Fn(&str) -> Option<OsString>) -> Self {
+        // Allow power users / packagers to override the bundled library explicitly.
+        if let Some(custom) = var("PDFIUM_LIB_PATH").filter(|v| !v.is_empty()) {
+            return Self::Path(PathBuf::from(custom));
+        }
+        Self::Bundled {
+            cache_dir: cache_root(&var),
+        }
+    }
+}
+
 /// Platform-appropriate cache directory for the unpacked bundled PDFium binary.
 /// Prefers user cache directories over `/tmp` to avoid `noexec` mounts on hardened Linux hosts.
-fn cache_root() -> PathBuf {
+fn cache_root(var: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
     #[cfg(target_os = "macos")]
-    if let Some(home) = std::env::var_os("HOME") {
+    if let Some(home) = var("HOME") {
         return PathBuf::from(home).join("Library/Caches/ats-inspector");
     }
 
     #[cfg(target_os = "windows")]
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+    if let Some(local) = var("LOCALAPPDATA") {
         return PathBuf::from(local).join("ats-inspector");
     }
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
-        if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
+        if let Some(xdg) = var("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
             return PathBuf::from(xdg).join("ats-inspector");
         }
-        if let Some(home) = std::env::var_os("HOME") {
+        if let Some(home) = var("HOME") {
             return PathBuf::from(home).join(".cache/ats-inspector");
         }
     }
@@ -38,17 +67,12 @@ fn cache_root() -> PathBuf {
     std::env::temp_dir().join("ats-inspector")
 }
 
-pub fn library_path() -> PathBuf {
+/// Path of the bundled library inside `cache_dir`, versioned by its checksum.
+fn bundled_library_path(cache_dir: &Path) -> PathBuf {
     let sha_prefix = &PDFIUM_SHA256[..PDFIUM_SHA256.len().min(16)];
-    cache_root()
+    cache_dir
         .join(format!("pdfium-{sha_prefix}"))
         .join(PDFIUM_LIB_NAME)
-}
-
-fn ensure_bundled_library() -> Result<PathBuf, String> {
-    let path = library_path();
-    install_verified(&path, PDFIUM_LIB_BYTES)?;
-    Ok(path)
 }
 
 /// Make sure the file at `path` holds exactly `bytes`.
@@ -117,22 +141,35 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-pub fn bind_pdfium() -> Result<Pdfium, String> {
-    // Allow power users / packagers to override the bundled library explicitly.
-    if let Some(custom) = std::env::var_os("PDFIUM_LIB_PATH").filter(|v| !v.is_empty()) {
-        let custom_path = PathBuf::from(custom);
-        let bindings = Pdfium::bind_to_library(&custom_path)
-            .map_err(|e| format!("bind PDFIUM_LIB_PATH '{}': {e}", custom_path.display()))?;
-        return Ok(Pdfium::new(bindings));
-    }
-
-    let path = ensure_bundled_library()?;
-    let bindings = Pdfium::bind_to_library(&path).map_err(|e| format!("bind PDFium: {e}"))?;
+fn bind(library: &PdfiumLibrary) -> Result<Pdfium, String> {
+    let bindings = match library {
+        PdfiumLibrary::Path(path) => Pdfium::bind_to_library(path)
+            .map_err(|e| format!("bind PDFium library '{}': {e}", path.display()))?,
+        PdfiumLibrary::Bundled { cache_dir } => {
+            let path = bundled_library_path(cache_dir);
+            install_verified(&path, PDFIUM_LIB_BYTES)?;
+            Pdfium::bind_to_library(&path).map_err(|e| format!("bind PDFium: {e}"))?
+        }
+    };
     Ok(Pdfium::new(bindings))
 }
 
-/// Primary extractor backed by bundled PDFium (provides text, images, encryption, and bounding boxes).
-pub struct PdfiumExtractor;
+/// Primary extractor backed by PDFium (provides text, images, encryption, and bounding boxes).
+#[derive(Debug, Clone)]
+pub struct PdfiumExtractor {
+    library: PdfiumLibrary,
+}
+
+impl PdfiumExtractor {
+    pub fn new(library: PdfiumLibrary) -> Self {
+        Self { library }
+    }
+
+    /// Configured from the environment; see [`PdfiumLibrary::from_env`].
+    pub fn from_env() -> Self {
+        Self::new(PdfiumLibrary::from_env())
+    }
+}
 
 impl PdfExtractor for PdfiumExtractor {
     fn kind(&self) -> ExtractorKind {
@@ -140,7 +177,7 @@ impl PdfExtractor for PdfiumExtractor {
     }
 
     fn extract_file(&self, path: &Path) -> Result<Extraction, String> {
-        let pdfium = bind_pdfium()?;
+        let pdfium = bind(&self.library)?;
         let document = pdfium
             .load_pdf_from_file(path, None)
             .map_err(|e| format!("load with PDFium: {e}"))?;
@@ -197,9 +234,46 @@ impl PdfExtractor for PdfiumExtractor {
 mod tests {
     use super::*;
 
+    fn vars(pairs: &[(&str, &str)]) -> impl Fn(&str) -> Option<OsString> {
+        let pairs: Vec<(String, OsString)> = pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), OsString::from(v)))
+            .collect();
+        move |key| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
+    }
+
+    #[test]
+    fn pdfium_lib_path_selects_an_existing_library() {
+        let library = PdfiumLibrary::from_vars(vars(&[("PDFIUM_LIB_PATH", "/opt/libpdfium.so")]));
+        assert_eq!(library, PdfiumLibrary::Path("/opt/libpdfium.so".into()));
+    }
+
+    #[test]
+    fn without_variables_the_bundled_copy_goes_to_the_temp_dir() {
+        let library = PdfiumLibrary::from_vars(vars(&[("PDFIUM_LIB_PATH", "")]));
+        assert_eq!(
+            library,
+            PdfiumLibrary::Bundled {
+                cache_dir: std::env::temp_dir().join("ats-inspector")
+            }
+        );
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn on_macos_the_bundled_copy_goes_to_the_user_cache() {
+        let library = PdfiumLibrary::from_vars(vars(&[("HOME", "/Users/someone")]));
+        assert_eq!(
+            library,
+            PdfiumLibrary::Bundled {
+                cache_dir: "/Users/someone/Library/Caches/ats-inspector".into()
+            }
+        );
+    }
+
     #[test]
     fn library_path_uses_platform_library_name_and_sha_prefix() {
-        let path = library_path();
+        let path = bundled_library_path(Path::new("cache"));
         assert_eq!(
             path.file_name().and_then(|n| n.to_str()),
             Some(PDFIUM_LIB_NAME)

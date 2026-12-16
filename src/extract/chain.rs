@@ -133,12 +133,12 @@ fn finish(
     }
 }
 
-/// Extract a PDF with PDFium, falling back to `lopdf`, then `pdf-extract`.
+/// Extract a PDF with the default chain: PDFium (configured from the environment,
+/// see [`PdfiumLibrary::from_env`](super::PdfiumLibrary::from_env)), then `lopdf`,
+/// then `pdf-extract`.
 pub fn extract_document(path: &Path) -> Result<ExtractedDocument, String> {
-    extract_with_chain(
-        path,
-        &[&PdfiumExtractor, &LopdfExtractor, &PdfExtractExtractor],
-    )
+    let pdfium = PdfiumExtractor::from_env();
+    extract_with_chain(path, &[&pdfium, &LopdfExtractor, &PdfExtractExtractor])
 }
 
 #[cfg(test)]

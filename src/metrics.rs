@@ -53,7 +53,6 @@ impl LineStats {
 #[derive(Debug, Clone, Default)]
 pub struct DocumentMetrics {
     pub non_empty_lines: usize,
-    pub short_lines: usize,
     pub short_line_ratio: f32,
     pub weird_glyph_count: usize,
     pub spaced_header_count: usize,
@@ -106,7 +105,6 @@ impl DocumentMetrics {
 
         Self {
             non_empty_lines: stats.non_empty_lines,
-            short_lines: stats.short_lines,
             short_line_ratio: stats.short_line_ratio(),
             weird_glyph_count: stats.weird_glyphs,
             spaced_header_count: stats.spaced_headers,

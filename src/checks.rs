@@ -2,8 +2,8 @@ use crate::document::Document;
 use crate::models::{DocumentLength, Finding, PageStatus};
 use crate::parse::Parsed;
 use crate::profiles::Profile;
-use crate::regexes::DATE_RANGE_RE;
 use crate::skills::Taxonomy;
+use crate::thresholds::HEADER_AREA_LINES;
 
 /// Everything a check may read. Checks never modify it; they report by pushing findings.
 struct CheckContext<'a> {
@@ -161,7 +161,7 @@ fn check_contact(ctx: &CheckContext, out: &mut Vec<Finding>) {
     }
     if contact.phone.is_none() {
         out.push(Finding::warning(
-            "No phone number found in the header area.",
+            "No phone number found near the top of the document.",
         ));
     }
     if contact.name_guess.is_none() {
@@ -174,7 +174,7 @@ fn check_contact(ctx: &CheckContext, out: &mut Vec<Finding>) {
             .doc
             .full_text()
             .lines()
-            .take(12)
+            .take(HEADER_AREA_LINES)
             .collect::<Vec<_>>()
             .join("\n");
         if !head.contains(email.as_str()) {
@@ -244,12 +244,7 @@ fn check_profile_coverage(ctx: &CheckContext, out: &mut Vec<Finding>) {
 
     let mut gaps = Vec::new();
     for req in &profile.requirements {
-        let satisfied_by_skill = req.any_skill.iter().any(|s| skills.contains(s));
-        let satisfied_by_cat = req
-            .any_category
-            .iter()
-            .any(|cat| skills.categories().iter().any(|c| c.category == *cat));
-        if !(satisfied_by_skill || satisfied_by_cat) {
+        if !req.any_skill.iter().any(|s| skills.contains(s)) {
             gaps.push(req.label.as_str());
         }
     }
@@ -261,13 +256,6 @@ fn check_profile_coverage(ctx: &CheckContext, out: &mut Vec<Finding>) {
             gaps.join(", ")
         )));
     }
-}
-
-pub fn extract_date_ranges(text: &str) -> Vec<String> {
-    DATE_RANGE_RE
-        .find_iter(text)
-        .map(|m| m.as_str().trim().to_string())
-        .collect()
 }
 
 #[cfg(test)]
@@ -528,20 +516,5 @@ Epsilon";
             &check(&doc, &parsed),
             "Consider listing both spellings"
         ));
-    }
-
-    #[test]
-    fn extract_date_ranges_handles_common_formats() {
-        let dates =
-            extract_date_ranges("Jan 2020 - Present\nMar 2018 – Dec 2019\nSept 2014 to Jun 2017\n");
-        assert_eq!(
-            dates,
-            vec![
-                "Jan 2020 - Present",
-                "Mar 2018 – Dec 2019",
-                "Sept 2014 to Jun 2017"
-            ]
-        );
-        assert!(extract_date_ranges("no dates here").is_empty());
     }
 }

@@ -63,7 +63,7 @@ static DEFAULT_TAXONOMY: LazyLock<Taxonomy> = LazyLock::new(|| {
     Taxonomy::from_toml(DEFAULT_SKILLS_TOML).expect("built-in data/skills.toml must be valid TOML")
 });
 
-pub fn default_taxonomy() -> &'static Taxonomy {
+pub(crate) fn default_taxonomy() -> &'static Taxonomy {
     &DEFAULT_TAXONOMY
 }
 
@@ -91,27 +91,16 @@ impl Taxonomy {
                     alias_tip_names.insert(skill.name.clone());
                 }
 
-                let mut tokens = Vec::new();
-                for tok in skill
-                    .name
-                    .to_lowercase()
-                    .split(|c: char| !c.is_alphanumeric())
-                    .filter(|w| !w.is_empty())
-                {
-                    tokens.push(tok.to_string());
-                }
+                let mut tokens: Vec<String> = words(&skill.name.to_lowercase())
+                    .map(str::to_string)
+                    .collect();
 
                 for alias in skill.aliases {
                     let alias_lower = alias.to_lowercase();
                     if alias_lower.is_empty() {
                         continue;
                     }
-                    for tok in alias_lower
-                        .split(|c: char| !c.is_alphanumeric())
-                        .filter(|w| !w.is_empty())
-                    {
-                        tokens.push(tok.to_string());
-                    }
+                    tokens.extend(words(&alias_lower).map(str::to_string));
                     let is_ambiguous = ambig_set.contains(&alias_lower);
                     let contains_dot = alias_lower.contains('.');
                     raw_patterns.push(alias_lower.clone());
@@ -148,12 +137,12 @@ impl Taxonomy {
         })
     }
 
-    pub fn has_alias_tip(&self, canonical_name: &str) -> bool {
+    pub(crate) fn has_alias_tip(&self, canonical_name: &str) -> bool {
         self.alias_tip_names.contains(canonical_name)
     }
 
     /// Returns all lowercase alphanumeric tokens associated with the given canonical skill names.
-    pub fn tokens_for_skills(&self, skill_names: &[String]) -> HashSet<String> {
+    pub(crate) fn tokens_for_skills(&self, skill_names: &[String]) -> HashSet<String> {
         let mut out = HashSet::new();
         for name in skill_names {
             if let Some(tokens) = self.skill_tokens_by_name.get(name) {
@@ -166,7 +155,7 @@ impl Taxonomy {
     }
 
     /// Detect skills in `text` in a single linear pass per line using `AhoCorasick`.
-    pub fn detect(&self, text: &str) -> SkillsReport {
+    pub(crate) fn detect(&self, text: &str) -> SkillsReport {
         // Mask contact/profile URLs so e.g. `github.com/username` doesn't falsely award "Git".
         let sanitized = mask_urls(text);
 
@@ -229,6 +218,14 @@ impl Taxonomy {
     }
 }
 
+/// Split text into its alphanumeric words. Skill tokens
+/// ([`Taxonomy::tokens_for_skills`]) and job-description keywords are both cut
+/// by this function, so the two can be compared.
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(|c: char| !c.is_alphanumeric())
+        .filter(|w| !w.is_empty())
+}
+
 fn mask_urls(text: &str) -> String {
     let s = URL_RE.replace_all(text, " ");
     let s = GITHUB_RE.replace_all(&s, " ");
@@ -260,7 +257,7 @@ fn valid_token_boundaries(haystack: &str, start: usize, end: usize, term_has_dot
 
 /// Count whole-term occurrences of `term` in `haystack` (both lowercase).
 /// A boundary is any char that can't be part of a skill token.
-pub fn count_term(haystack: &str, term: &str) -> usize {
+pub(crate) fn count_term(haystack: &str, term: &str) -> usize {
     if term.is_empty() {
         return 0;
     }
@@ -310,6 +307,13 @@ mod tests {
             .flat_map(|c| c.skills.iter())
             .find(|h| h.name == name)
             .unwrap_or_else(|| panic!("skill {name} missing"))
+    }
+
+    #[test]
+    fn words_split_on_every_non_alphanumeric_character() {
+        let all: Vec<&str> = words("CI/CD, node.js -- c++ été").collect();
+        assert_eq!(all, vec!["CI", "CD", "node", "js", "c", "été"]);
+        assert_eq!(words("  ,; ").count(), 0);
     }
 
     #[test]

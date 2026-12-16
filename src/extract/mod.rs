@@ -1,7 +1,7 @@
 //! PDF text extraction: one module per backend plus the fallback chain that picks between them.
 
 mod chain;
-pub mod layout;
+mod layout;
 mod lopdf_backend;
 mod pdf_extract_backend;
 mod pdfium;
@@ -12,7 +12,7 @@ pub use chain::{
 };
 pub use lopdf_backend::LopdfExtractor;
 pub use pdf_extract_backend::PdfExtractExtractor;
-pub use pdfium::PdfiumExtractor;
+pub use pdfium::{PdfiumExtractor, PdfiumLibrary};
 
 use crate::models::PageLayout;
 

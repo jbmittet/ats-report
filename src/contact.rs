@@ -1,6 +1,7 @@
 use crate::models::Contact;
 use crate::regexes::{EMAIL_RE, GITHUB_RE, LINKEDIN_RE, PHONE_RE, URL_RE};
 use crate::sections::SectionVocabulary;
+use crate::thresholds::PHONE_SEARCH_LINES;
 
 /// Extract contact details. `sections` is used to avoid mistaking a section
 /// header for the candidate's name.
@@ -10,7 +11,11 @@ pub fn extract_contact(text: &str, sections: &SectionVocabulary) -> Contact {
     let github = GITHUB_RE.find(text).map(|m| m.as_str().to_string());
 
     // Phone: only look in the top part of the document, and require >= 9 digits
-    let head: String = text.lines().take(40).collect::<Vec<_>>().join("\n");
+    let head: String = text
+        .lines()
+        .take(PHONE_SEARCH_LINES)
+        .collect::<Vec<_>>()
+        .join("\n");
     let phone = PHONE_RE
         .find_iter(&head)
         .map(|m| m.as_str().split_whitespace().collect::<Vec<_>>().join(" "))
@@ -99,9 +104,9 @@ mod tests {
     }
 
     #[test]
-    fn only_scans_the_first_forty_lines_for_a_phone() {
+    fn only_scans_the_phone_search_window() {
         let mut text = String::from("Jane Doe\n");
-        for _ in 0..45 {
+        for _ in 0..PHONE_SEARCH_LINES {
             text.push_str("filler line\n");
         }
         text.push_str("+1 555 010 9999\n");

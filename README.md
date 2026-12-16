@@ -85,7 +85,8 @@ cargo run -- resume.pdf --quiet --fail-under 70
 `--json` with no value (or `-`) and `--text-only` imply `--quiet`, so
 machine-readable output on stdout is never mixed with the colored report.
 `--json FILE` still prints the human report (and a confirmation line) unless you
-also pass `--quiet`. `--raw` and `--previews` add sections to the human report,
+also pass `--quiet`. The file is replaced all-or-nothing, so an interrupted run never
+leaves a truncated report behind. `--raw` and `--previews` add sections to the human report,
 so they conflict with `--quiet`; they also cannot be combined with `--json -`,
 and `--text-only` cannot be combined with `--raw`, `--previews`, or `--json -`.
 
@@ -118,6 +119,48 @@ keywords missing from the resume:
 words = ["nous", "vous", "avec", "pour", "dans"]
 ```
 
+## Library usage
+
+The crate is also a library, `ats_inspector`. Without the command line, depend on
+it with `default-features = false` (this leaves out `clap`, `anyhow` and `colored`):
+
+```toml
+[dependencies]
+ats-inspector = { path = "../ats_report", default-features = false }
+```
+
+```rust
+use ats_inspector::{inspect_file, render_report, InspectOptions, ReportOptions};
+use std::path::Path;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let analysis = inspect_file(Path::new("resume.pdf"), &InspectOptions::default())?;
+    println!("score: {}/100", analysis.score().total());
+    for finding in analysis.findings() {
+        println!("{}: {}", finding.severity, finding.message);
+    }
+
+    // Colour is an explicit option (off by default), never global state.
+    let options = ReportOptions { color: true, ..ReportOptions::default() };
+    render_report(&analysis, &options, &mut std::io::stdout())?;
+    Ok(())
+}
+```
+
+- `inspect_file_with_extractors` takes your own extractor chain: any type that
+  implements `extract::PdfExtractor`, or the built-in `PdfiumExtractor`,
+  `LopdfExtractor` and `PdfExtractExtractor`.
+- `analyze_extracted` runs the analysis on an `ExtractedDocument` you already have.
+- `Vocabulary`, `Taxonomy`, `SectionVocabulary` and `Stopwords` load custom word
+  lists (the library equivalents of the `--*-file` flags); `Profile::named` selects
+  a role profile.
+- `PdfiumExtractor::new(PdfiumLibrary::Path(..))` uses an existing PDFium library;
+  the default (`PdfiumExtractor::from_env`) honours `PDFIUM_LIB_PATH` and otherwise
+  installs the bundled copy in your user cache directory.
+
+The result types are in `ats_inspector::models`; everything not listed here is
+internal.
+
 ## Example output
 
 ```
@@ -140,7 +183,7 @@ Finally generate samples with `python3 make_samples.py`, three files (low_score.
 
 - **`PDFium archive did not contain ...`**: the archive layout differs from what `pdfium_asset()` expects. List the archive contents with `tar tz` and update the path in `build.rs`.
 - **`undefined symbol` or `LoadLibraryError`**: the `chromium/` tag in `build.rs` does not match the `pdfium-render` version. Keep them aligned (`pdfium-render` 0.8.x defaults to `pdfium_7543`).
-- **Falls back to `lopdf`**: PDFium failed to load. The report includes the reason under Findings.
+- **Falls back to `lopdf`**: PDFium failed to load. The report includes the reason under Findings. To use a PDFium library you already have, set `PDFIUM_LIB_PATH` to its path.
 - **`No pinned SHA-256 for the PDFium library` build warning**: only macOS arm64 has a pinned checksum in `build.rs`. On other platforms, set `PDFIUM_EXPECTED_SHA256` to the library's SHA-256 (or pin it in `build.rs`) to verify it.
 
 ## Limitations

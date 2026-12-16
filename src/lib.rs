@@ -1,46 +1,57 @@
-pub mod checks;
-pub mod contact;
-pub mod document;
+//! See a PDF resume the way an Applicant Tracking System does.
+//!
+//! The public API is deliberately small:
+//! - [`inspect_file`] (or [`inspect_file_with_extractors`]) runs the whole analysis;
+//!   [`analyze_extracted`] runs it on text you extracted yourself.
+//! - [`Vocabulary`] ([`Taxonomy`], [`SectionVocabulary`], [`Stopwords`]) and
+//!   [`Profile`] configure it.
+//! - [`models`] holds the result types, and [`render_report`] prints them.
+//! - [`extract`] holds the extractor contract and the built-in backends.
+//!
+//! Everything else is an implementation detail.
+
+mod checks;
+mod contact;
+mod document;
 pub mod extract;
-pub mod job;
-pub mod metrics;
+mod job;
+mod metrics;
 pub mod models;
-pub mod parse;
-pub mod profiles;
-pub mod regexes;
-pub mod report;
-pub mod scoring;
-pub mod sections;
-pub mod skills;
-pub mod thresholds;
-pub mod vocabulary;
+mod parse;
+mod profiles;
+mod regexes;
+mod report;
+mod scoring;
+mod sections;
+mod skills;
+mod thresholds;
+mod vocabulary;
+
+pub use job::Stopwords;
+pub use profiles::Profile;
+pub use report::{render_report, ReportOptions};
+pub use sections::SectionVocabulary;
+pub use skills::Taxonomy;
+pub use vocabulary::Vocabulary;
 
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
 use crate::checks::run_checks;
 use crate::document::Document;
-use crate::extract::{extract_document, ExtractedDocument};
-use crate::job::Stopwords;
+use crate::extract::{
+    extract_with_chain, ExtractedDocument, LopdfExtractor, PdfExtractExtractor, PdfExtractor,
+    PdfiumExtractor,
+};
 use crate::models::Analysis;
 use crate::parse::Parsed;
-use crate::profiles::Profile;
+use crate::profiles::resolve_profile;
 use crate::scoring::compute_score;
-use crate::sections::SectionVocabulary;
-use crate::skills::Taxonomy;
-use crate::vocabulary::Vocabulary;
 
 #[derive(Debug, Error)]
 pub enum InspectError {
     #[error("Cannot open PDF: {message}")]
     OpenPdf { message: String },
-
-    #[error("could not read job description '{}': {source}", path.display())]
-    ReadJobDescription {
-        path: PathBuf,
-        #[source]
-        source: std::io::Error,
-    },
 
     #[error("could not load {what} '{}': {message}", path.display())]
     LoadData {
@@ -62,8 +73,24 @@ pub struct InspectOptions {
     pub stopwords_file: Option<PathBuf>,
 }
 
-/// Inspect a PDF file on disk and return the complete ATS analysis.
+/// Inspect a PDF file on disk and return the complete ATS analysis, using the
+/// default extractor chain (see [`extract::extract_document`]).
 pub fn inspect_file(path: &Path, options: &InspectOptions) -> Result<Analysis, InspectError> {
+    let pdfium = PdfiumExtractor::from_env();
+    inspect_file_with_extractors(
+        path,
+        options,
+        &[&pdfium, &LopdfExtractor, &PdfExtractExtractor],
+    )
+}
+
+/// Like [`inspect_file`], with the caller's own ordered extractor chain
+/// (see [`extract::extract_with_chain`] for how the chain picks a result).
+pub fn inspect_file_with_extractors(
+    path: &Path,
+    options: &InspectOptions,
+    extractors: &[&dyn PdfExtractor],
+) -> Result<Analysis, InspectError> {
     let skills = load_data_file(
         options.skills_file.as_deref(),
         "skills taxonomy",
@@ -87,17 +114,15 @@ pub fn inspect_file(path: &Path, options: &InspectOptions) -> Result<Analysis, I
     };
 
     let profile: Option<Profile> = match &options.profile {
-        Some(name) if name.eq_ignore_ascii_case("general") => None,
-        Some(name) => Some(
-            Profile::named(name).ok_or_else(|| InspectError::UnknownProfile {
-                name: name.clone(),
-                available: profiles::available_profile_names().join(", "),
-            })?,
-        ),
+        Some(name) => resolve_profile(name).map_err(|available| InspectError::UnknownProfile {
+            name: name.clone(),
+            available,
+        })?,
         None => None,
     };
 
-    let extracted = extract_document(path).map_err(|message| InspectError::OpenPdf { message })?;
+    let extracted = extract_with_chain(path, extractors)
+        .map_err(|message| InspectError::OpenPdf { message })?;
 
     Ok(analyze_extracted(
         path.display().to_string(),
@@ -142,4 +167,57 @@ pub fn analyze_extracted(
     let findings = run_checks(&document, &parsed, vocabulary.skills, profile);
     let score = compute_score(&document, &parsed);
     Analysis::new(document, parsed, findings, score)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::extract::{ExtractedContent, ExtractedPage, Extraction};
+    use crate::models::ExtractorKind;
+
+    /// A backend that returns fixed text for any file.
+    struct FixedText(&'static str);
+
+    impl PdfExtractor for FixedText {
+        fn kind(&self) -> ExtractorKind {
+            ExtractorKind::Lopdf
+        }
+        fn extract_file(&self, _path: &Path) -> Result<Extraction, String> {
+            Ok(Extraction {
+                encrypted: false,
+                content: ExtractedContent::Pages(vec![ExtractedPage {
+                    text: self.0.into(),
+                    images: 0,
+                    layout: None,
+                }]),
+            })
+        }
+    }
+
+    #[test]
+    fn callers_can_inject_their_own_extractor_chain() {
+        // Any existing file works: the injected backend doesn't read it.
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let analysis = inspect_file_with_extractors(
+            &path,
+            &InspectOptions::default(),
+            &[&FixedText(
+                "Jane Doe\njane@example.com\nSKILLS\nRust, Docker\n",
+            )],
+        )
+        .unwrap();
+        assert_eq!(analysis.extractor(), ExtractorKind::Lopdf);
+        assert_eq!(
+            analysis.contact().email.as_deref(),
+            Some("jane@example.com")
+        );
+        assert!(analysis.skills().contains("Rust"));
+    }
+
+    #[test]
+    fn an_empty_extractor_chain_is_an_open_error() {
+        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
+        let err = inspect_file_with_extractors(&path, &InspectOptions::default(), &[]).unwrap_err();
+        assert!(matches!(err, InspectError::OpenPdf { .. }), "{err}");
+    }
 }

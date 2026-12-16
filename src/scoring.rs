@@ -262,28 +262,6 @@ mod tests {
     use crate::models::{Grade, PageLayout};
     use crate::vocabulary::Vocabulary;
 
-    const PERFECT_RESUME: &str = "\
-    John Doe
-    john.doe@example.com | +1 555 010-9999 | linkedin.com/in/johndoe
-
-    SUMMARY
-    Senior software engineer with ten years of experience building web applications and distributed systems for large teams across many industries and regions.
-
-    EXPERIENCE
-    Senior Software Engineer, Acme Corp, Jan 2020 - Present
-    Led migration of twelve services to Kubernetes, reducing deployment time by sixty percent and improving reliability across the platform.
-    Mentored four engineers and introduced code review standards that raised overall code quality and reduced production incidents.
-    Software Engineer, Beta Inc, Mar 2018 - Dec 2019
-    Built REST APIs in Python and Go serving two million requests per day for customers around the world.
-    Designed and implemented a caching layer with Redis that cut response times significantly for the most popular endpoints.
-
-    EDUCATION
-    BSc Computer Science, University of Somewhere, Sept 2014 - Jun 2017
-
-    SKILLS
-    HTML, CSS, JavaScript, TypeScript, React, Next.js, Vue, Node.js, Express, Python, Django, Go, Rust, PostgreSQL, MySQL, MongoDB, Redis, Docker, Kubernetes, AWS, Terraform, Git, CI/CD, Jest, Playwright, Agile, Leadership, Communication
-    ";
-
     /// Runs the real pipeline stages on a document and scores it.
     fn score_doc(doc: &Document) -> Score {
         let parsed = Parsed::from_document(doc, &Vocabulary::builtin(), None);
@@ -296,7 +274,7 @@ mod tests {
 
     #[test]
     fn a_clean_resume_scores_one_hundred() {
-        let score = score_text(PERFECT_RESUME);
+        let score = score_text(SAMPLE_RESUME);
         assert_eq!(score.total(), 100, "breakdown: {:?}", score.breakdown());
         assert_eq!(score.grade(), "A: ATS-friendly");
         assert_eq!(score.breakdown().len(), 6);
@@ -346,7 +324,7 @@ mod tests {
 
     #[test]
     fn encryption_costs_five_extractability_points() {
-        let score = score_doc(&encrypted_document(vec![page(PERFECT_RESUME)]));
+        let score = score_doc(&encrypted_document(vec![page(SAMPLE_RESUME)]));
         assert_eq!(score.breakdown()[0].earned, 25);
         assert_eq!(score.total(), 95);
         assert!(score.breakdown()[0].reason.contains("encrypted"));
@@ -354,7 +332,7 @@ mod tests {
 
     #[test]
     fn a_page_without_text_costs_eight_extractability_points() {
-        let score = score_doc(&document(vec![page(PERFECT_RESUME), page("")]));
+        let score = score_doc(&document(vec![page(SAMPLE_RESUME), page("")]));
         assert_eq!(score.breakdown()[0].earned, 22);
         assert!(score.breakdown()[0]
             .reason
@@ -366,7 +344,7 @@ mod tests {
         // Page 2 is suspicious (2 of 3 lines are short) without pushing the
         // document-wide short-line ratio over its own threshold.
         let doc = document(vec![
-            page_with_images(PERFECT_RESUME, 4),
+            page_with_images(SAMPLE_RESUME, 4),
             page("a b\nc d\nthis is a longer line"),
         ]);
         let score = score_doc(&doc);
@@ -387,7 +365,7 @@ mod tests {
             reading_order_jumps: 3,
             tiny_text_segments: 0,
         };
-        let score = score_doc(&document(vec![page_with_layout(PERFECT_RESUME, layout)]));
+        let score = score_doc(&document(vec![page_with_layout(SAMPLE_RESUME, layout)]));
         // -8 multi-column, -4 reading-order jumps, -2 because a multi-column page
         // is always classified as suspicious.
         assert_eq!(score.breakdown()[1].earned, 6, "{:?}", score.breakdown()[1]);

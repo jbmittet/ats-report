@@ -1,0 +1,15 @@
+John Doe
+john.doe@example.com | +1 555 010-9999 | linkedin.com/in/johndoe
+SUMMARY
+Senior software engineer with ten years of experience building web applications and distributed systems for large teams across many industries and regions.
+EXPERIENCE
+Senior Software Engineer, Acme Corp, Jan 2020 - Present
+Led migration of twelve services to Kubernetes, reducing deployment time by sixty percent and improving reliability across the platform.
+Mentored four engineers and introduced code review standards that raised overall code quality and reduced production incidents.
+Software Engineer, Beta Inc, Mar 2018 - Dec 2019
+Built REST APIs in Python and Go serving two million requests per day for customers around the world.
+Designed and implemented a caching layer with Redis that cut response times significantly for the most popular endpoints.
+EDUCATION
+BSc Computer Science, University of Somewhere, Sept 2014 - Jun 2017
+SKILLS
+HTML, CSS, JavaScript, TypeScript, React, Next.js, Vue, Node.js, Express, Python, Django, Go, Rust, PostgreSQL, MySQL, MongoDB, Redis, Docker, Kubernetes, AWS, Terraform, Git, CI/CD, Jest, Playwright, Agile, Leadership, Communication

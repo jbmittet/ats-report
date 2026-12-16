@@ -1,5 +1,5 @@
 use crate::models::{JobMatch, SkillsReport};
-use crate::skills::{count_term, Taxonomy};
+use crate::skills::{count_term, words, Taxonomy};
 use serde::Deserialize;
 use std::collections::{BTreeMap, HashSet};
 use std::sync::LazyLock;
@@ -25,7 +25,7 @@ static DEFAULT_STOPWORDS: LazyLock<Stopwords> = LazyLock::new(|| {
         .expect("built-in data/stopwords.toml must be valid")
 });
 
-pub fn default_stopwords() -> &'static Stopwords {
+pub(crate) fn default_stopwords() -> &'static Stopwords {
     &DEFAULT_STOPWORDS
 }
 
@@ -44,7 +44,7 @@ impl Stopwords {
     }
 
     /// `word` must already be lowercase.
-    pub fn contains(&self, word: &str) -> bool {
+    pub(crate) fn contains(&self, word: &str) -> bool {
         self.words.contains(word)
     }
 }
@@ -79,9 +79,8 @@ pub fn job_match(
     // Other frequent JD words (non-skill, non-stopword) missing from the resume.
     let resume_lower = resume_text.to_lowercase();
     let mut freq: BTreeMap<String, usize> = BTreeMap::new();
-    for w in jd_text
-        .to_lowercase()
-        .split(|c: char| !c.is_alphanumeric())
+    let jd_lower = jd_text.to_lowercase();
+    for w in words(&jd_lower)
         .filter(|w| w.len() >= 4 && !stopwords.contains(w) && !skill_tokens.contains(*w))
     {
         *freq.entry(w.to_string()).or_insert(0) += 1;

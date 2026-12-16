@@ -6,6 +6,14 @@
 
 use crate::models::SectionKind;
 
+/// The first lines of the document form its header area, where an ATS expects
+/// the contact details (the email must appear there).
+pub const HEADER_AREA_LINES: usize = 12;
+
+/// Lines scanned for a phone number. Deliberately wider than the header area, so
+/// a number placed below the header is still found.
+pub const PHONE_SEARCH_LINES: usize = 40;
+
 /// A whole document with fewer words than this has no usable text.
 pub const MIN_USABLE_WORDS: usize = 30;
 
