@@ -1,3 +1,7 @@
+//! Command-line interface of the `ats-inspector` binary.
+//! It belongs to the binary, not to the library: library users never need `clap`.
+
+use ats_inspector::report::ReportOptions;
 use clap::Parser;
 use std::path::{Path, PathBuf};
 
@@ -79,5 +83,14 @@ impl Args {
             );
         }
         Ok(())
+    }
+}
+
+impl From<&Args> for ReportOptions {
+    fn from(args: &Args) -> Self {
+        Self {
+            raw: args.raw,
+            previews: args.previews,
+        }
     }
 }

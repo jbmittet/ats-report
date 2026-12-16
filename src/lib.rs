@@ -1,31 +1,29 @@
 pub mod checks;
-pub mod cli;
 pub mod contact;
+pub mod document;
 pub mod extract;
 pub mod job;
 pub mod metrics;
 pub mod models;
+pub mod parse;
 pub mod profiles;
 pub mod regexes;
 pub mod report;
 pub mod scoring;
 pub mod sections;
 pub mod skills;
+pub mod thresholds;
 
 use std::path::{Path, PathBuf};
 use thiserror::Error;
 
-use crate::checks::{extract_date_ranges, run_checks_with_metrics};
-use crate::contact::extract_contact;
-use crate::extract::structure::{
-    build_analysis_from_extracted, extract_document, ExtractedDocument,
-};
-use crate::job::job_match_with_taxonomy;
-use crate::metrics::DocumentMetrics;
+use crate::checks::run_checks;
+use crate::document::Document;
+use crate::extract::structure::{extract_document, ExtractedDocument};
 use crate::models::Analysis;
+use crate::parse::Parsed;
 use crate::profiles::Profile;
-use crate::scoring::compute_score_with_metrics;
-use crate::sections::detect_sections;
+use crate::scoring::compute_score;
 use crate::skills::{default_taxonomy, Taxonomy};
 
 #[derive(Debug, Error)]
@@ -98,6 +96,9 @@ pub fn inspect_file(path: &Path, options: &InspectOptions) -> Result<Analysis, I
 }
 
 /// Run the pure analysis pipeline on an already-extracted document.
+///
+/// Each stage takes the previous stage's output by type, so the stages cannot
+/// run out of order and `Analysis` is assembled exactly once at the end.
 pub fn analyze_extracted(
     file: String,
     extracted: ExtractedDocument,
@@ -105,24 +106,9 @@ pub fn analyze_extracted(
     profile: Option<&Profile>,
     job_description: Option<&str>,
 ) -> Analysis {
-    let mut analysis = build_analysis_from_extracted(file, extracted);
-
-    analysis.contact = extract_contact(&analysis.full_text);
-    analysis.sections = detect_sections(&analysis.full_text);
-    analysis.date_ranges = extract_date_ranges(&analysis.full_text);
-    analysis.skills = taxonomy.detect(&analysis.full_text);
-
-    if let Some(jd) = job_description {
-        analysis.job_match = Some(job_match_with_taxonomy(
-            jd,
-            &analysis.skills,
-            &analysis.full_text,
-            taxonomy,
-        ));
-    }
-
-    let metrics = DocumentMetrics::from_analysis(&analysis);
-    run_checks_with_metrics(&mut analysis, &metrics, taxonomy, profile);
-    compute_score_with_metrics(&mut analysis, &metrics);
-    analysis
+    let document = Document::from_extracted(file, extracted);
+    let parsed = Parsed::from_document(&document, taxonomy, job_description);
+    let findings = run_checks(&document, &parsed, taxonomy, profile);
+    let score = compute_score(&document, &parsed);
+    Analysis::new(document, parsed, findings, score)
 }

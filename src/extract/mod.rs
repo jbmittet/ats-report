@@ -1,5 +1,9 @@
 use crate::models::{PageInfo, PageLayout, PageStatus};
 use crate::regexes::WEIRD_GLYPH_RE;
+use crate::thresholds::{
+    MAX_ODD_GLYPHS, MIN_WORDS_PER_PAGE, SHORT_LINE_MAX_WORDS, SHORT_LINE_RATIO_HIGH,
+    SHORT_LINE_RATIO_WITH_GEOMETRY,
+};
 use std::path::Path;
 
 pub mod layout;
@@ -97,7 +101,7 @@ pub(crate) fn build_page_info_with_layout(
     let words = text.split_whitespace().count();
     let short = lines
         .iter()
-        .filter(|l| l.split_whitespace().count() <= 2)
+        .filter(|l| l.split_whitespace().count() <= SHORT_LINE_MAX_WORDS)
         .count();
     let ratio = if lines.is_empty() {
         0.0
@@ -106,15 +110,19 @@ pub(crate) fn build_page_info_with_layout(
     };
     let weird = WEIRD_GLYPH_RE.find_iter(&text).count();
 
-    let status = if words < 5 {
+    let status = if words < MIN_WORDS_PER_PAGE {
         PageStatus::Empty
     } else if let Some(ref l) = layout {
-        if l.estimated_columns >= 2 || l.reading_order_jumps >= 2 || weird > 5 || ratio > 0.7 {
+        if l.is_multi_column()
+            || l.has_reading_order_jumps()
+            || weird > MAX_ODD_GLYPHS
+            || ratio > SHORT_LINE_RATIO_WITH_GEOMETRY
+        {
             PageStatus::Suspicious
         } else {
             PageStatus::Ok
         }
-    } else if ratio > 0.5 || weird > 5 {
+    } else if ratio > SHORT_LINE_RATIO_HIGH || weird > MAX_ODD_GLYPHS {
         PageStatus::Suspicious
     } else {
         PageStatus::Ok

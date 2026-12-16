@@ -212,7 +212,7 @@ impl Taxonomy {
             }
         }
 
-        let mut report = SkillsReport::default();
+        let mut found = Vec::new();
         for (cat_idx, cat) in self.categories.iter().enumerate() {
             let mut hits = Vec::new();
             for (skill_idx, skill) in cat.skills.iter().enumerate() {
@@ -226,14 +226,10 @@ impl Taxonomy {
                     });
                 }
             }
-            if !hits.is_empty() {
-                report.total += hits.len();
-                report.all.extend(hits.iter().map(|h| h.name.clone()));
-                report.categories.push(SkillCategory {
-                    category: cat.name.clone(),
-                    skills: hits,
-                });
-            }
+            found.push(SkillCategory {
+                category: cat.name.clone(),
+                skills: hits,
+            });
         }
 
         // Keep compiled_skill fields used cleanly.
@@ -243,7 +239,7 @@ impl Taxonomy {
             .and_then(|c| c.skills.first())
             .map(|s| (&s.aliases, s.alias_tip));
 
-        report
+        SkillsReport::from_categories(found)
     }
 }
 
@@ -316,12 +312,12 @@ mod tests {
     use super::*;
 
     fn has(report: &SkillsReport, name: &str) -> bool {
-        report.all.iter().any(|s| s == name)
+        report.contains(name)
     }
 
     fn hit<'a>(report: &'a SkillsReport, name: &str) -> &'a SkillHit {
         report
-            .categories
+            .categories()
             .iter()
             .flat_map(|c| c.skills.iter())
             .find(|h| h.name == name)
@@ -349,14 +345,14 @@ mod tests {
     #[test]
     fn detects_skills_and_their_categories() {
         let r = detect_skills("Skills: React, TypeScript, CSS, HTML, JavaScript");
-        assert_eq!(r.total, 5);
+        assert_eq!(r.total(), 5);
         assert!(has(&r, "React"));
         assert!(has(&r, "TypeScript"));
         assert!(has(&r, "CSS"));
         assert!(has(&r, "HTML"));
         assert!(has(&r, "JavaScript"));
 
-        let cats: Vec<&str> = r.categories.iter().map(|c| c.category.as_str()).collect();
+        let cats: Vec<&str> = r.categories().iter().map(|c| c.category.as_str()).collect();
         assert_eq!(cats, vec!["Web & UI", "Programming Languages"]);
     }
 
@@ -439,7 +435,7 @@ mod tests {
         "#;
         let tax = Taxonomy::from_toml(custom).expect("valid custom taxonomy");
         let r = tax.detect("Managed emergency patient triage using Epic EHR.");
-        assert_eq!(r.total, 2);
+        assert_eq!(r.total(), 2);
         assert!(has(&r, "Patient Triage"));
         assert!(has(&r, "EHR Systems"));
     }
@@ -447,7 +443,7 @@ mod tests {
     #[test]
     fn unknown_text_yields_an_empty_report() {
         let r = detect_skills("I enjoy hiking and cooking on weekends.");
-        assert_eq!(r.total, 0);
-        assert!(r.categories.is_empty());
+        assert_eq!(r.total(), 0);
+        assert!(r.categories().is_empty());
     }
 }

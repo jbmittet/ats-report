@@ -1,4 +1,5 @@
 use crate::models::PageLayout;
+use crate::thresholds::MIN_READING_ORDER_JUMPS;
 
 /// Axis-aligned bounding box of an extracted text segment in PDF points
 /// (origin at bottom-left, so `top >= bottom` and `right >= left`).
@@ -114,11 +115,12 @@ pub fn analyze_page_layout(boxes: &[TextBox]) -> PageLayout {
 
     // A true multi-column layout has either:
     // - A consistent gutter across >= 4 rows AND >= 25% of all rows (or >= 6 rows), OR
-    // - Multiple side-by-side rows (>= 3) combined with upward reading-order jumps (>= 2).
+    // - Multiple side-by-side rows (>= 3) combined with upward reading-order jumps
+    //   (>= MIN_READING_ORDER_JUMPS).
     // This avoids false positives from 2-3 right-aligned dates on a single-column resume.
     let is_multi_col = (max_gutter_votes >= 4 && split_ratio >= 0.25)
         || max_gutter_votes >= 6
-        || (split_row_count >= 3 && reading_order_jumps >= 2);
+        || (split_row_count >= 3 && reading_order_jumps >= MIN_READING_ORDER_JUMPS);
 
     let estimated_columns = if is_multi_col {
         // Count well-supported distinct gutters (separated by at least 2 bins) to distinguish 2 vs 3 columns.

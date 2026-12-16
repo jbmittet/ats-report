@@ -1,4 +1,3 @@
-use crate::cli::Args;
 use crate::models::{Analysis, PageStatus, Severity};
 use colored::Colorize;
 use std::io::{self, Write};
@@ -7,15 +6,6 @@ use std::io::{self, Write};
 pub struct ReportOptions {
     pub raw: bool,
     pub previews: bool,
-}
-
-impl From<&Args> for ReportOptions {
-    fn from(args: &Args) -> Self {
-        Self {
-            raw: args.raw,
-            previews: args.previews,
-        }
-    }
 }
 
 pub fn bar(earned: u32, max: u32) -> String {
@@ -28,28 +18,21 @@ pub fn bar(earned: u32, max: u32) -> String {
     format!("{}{}", "█".repeat(filled), "░".repeat(width - filled))
 }
 
-pub fn print_report(a: &Analysis, args: &Args) {
-    let opts = ReportOptions::from(args);
-    let stdout = io::stdout();
-    let mut handle = stdout.lock();
-    let _ = render_report(a, &opts, &mut handle);
-}
-
 pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> io::Result<()> {
     let line = "═".repeat(64);
     writeln!(w, "{}", line.blue())?;
-    writeln!(w, "{}", format!(" ATS VIEW OF: {}", a.file).bold())?;
+    writeln!(w, "{}", format!(" ATS VIEW OF: {}", a.file()).bold())?;
     writeln!(w, "{}", line.blue())?;
 
     // ---- Score headline ----
-    let score_str = format!("{}/100  {}", a.score.total, a.score.grade);
-    let colored_score = match a.score.total {
+    let score_str = format!("{}/100  {}", a.score().total(), a.score().grade());
+    let colored_score = match a.score().total() {
         75..=100 => score_str.green().bold(),
         50..=74 => score_str.yellow().bold(),
         _ => score_str.red().bold(),
     };
     writeln!(w, "\n{} {}", "SCORE:".bold(), colored_score)?;
-    for item in &a.score.breakdown {
+    for item in a.score().breakdown() {
         writeln!(
             w,
             "  {:<24} {} {:>2}/{:<2}  {}",
@@ -66,31 +49,31 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
     writeln!(
         w,
         "  Pages: {}   Words: {}   Chars: {}   Images: {}   Encrypted: {}",
-        a.structure.page_count,
-        a.structure.total_words,
-        a.structure.total_chars,
-        a.structure.image_count,
-        if a.structure.encrypted {
+        a.structure().page_count,
+        a.structure().total_words,
+        a.structure().total_chars,
+        a.structure().image_count,
+        if a.structure().encrypted {
             "yes".red()
         } else {
             "no".green()
         }
     )?;
-    writeln!(w, "  Extractor: {}", a.extractor)?;
+    writeln!(w, "  Extractor: {}", a.extractor())?;
 
     // ---- Pages ----
     writeln!(w, "\n{}", "── PER-PAGE EXTRACTION ──".bold())?;
-    if a.pages.is_empty() {
+    if a.pages().is_empty() {
         writeln!(w, "  (no per-page data available)")?;
     }
-    for p in &a.pages {
+    for p in a.pages() {
         let status = match p.status {
             PageStatus::Ok => "ok".green(),
             PageStatus::Empty => "empty".red(),
             PageStatus::Suspicious => "suspicious".yellow(),
         };
         let layout_note = match &p.layout {
-            Some(l) if l.estimated_columns >= 2 => {
+            Some(l) if l.is_multi_column() => {
                 format!(", {} columns", l.estimated_columns)
             }
             _ => String::new(),
@@ -129,18 +112,19 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
             None => writeln!(w, "  {:<10} {}", label, "NOT FOUND".red()),
         }
     };
-    show("Name:", &a.contact.name_guess)?;
-    show("Email:", &a.contact.email)?;
-    show("Phone:", &a.contact.phone)?;
-    show("LinkedIn:", &a.contact.linkedin)?;
-    show("GitHub:", &a.contact.github)?;
-    if !a.contact.urls.is_empty() {
-        writeln!(w, "  URLs:      {}", a.contact.urls.join(", "))?;
+    let contact = a.contact();
+    show("Name:", &contact.name_guess)?;
+    show("Email:", &contact.email)?;
+    show("Phone:", &contact.phone)?;
+    show("LinkedIn:", &contact.linkedin)?;
+    show("GitHub:", &contact.github)?;
+    if !contact.urls.is_empty() {
+        writeln!(w, "  URLs:      {}", contact.urls.join(", "))?;
     }
 
     // ---- Sections ----
     writeln!(w, "\n{}", "── SECTIONS ──".bold())?;
-    for s in &a.sections {
+    for s in a.sections() {
         if s.found {
             writeln!(
                 w,
@@ -156,26 +140,26 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
 
     // ---- Dates ----
     writeln!(w, "\n{}", "── DATE RANGES ──".bold())?;
-    if a.date_ranges.is_empty() {
+    if a.date_ranges().is_empty() {
         writeln!(w, "  {}", "none found".red())?;
     } else {
-        for d in &a.date_ranges {
+        for d in a.date_ranges() {
             writeln!(w, "  {}", d)?;
         }
     }
 
     // ---- Skills ----
     writeln!(w, "\n{}", "── SKILLS DETECTED ──".bold())?;
-    if a.skills.categories.is_empty() {
+    if a.skills().categories().is_empty() {
         writeln!(w, "  {}", "no known skill keywords found".red())?;
     } else {
         writeln!(
             w,
             "  {} skills across {} categories",
-            a.skills.total,
-            a.skills.categories.len()
+            a.skills().total(),
+            a.skills().categories().len()
         )?;
-        for cat in &a.skills.categories {
+        for cat in a.skills().categories() {
             writeln!(w, "  {}", cat.category.cyan())?;
             let list: Vec<String> = cat
                 .skills
@@ -193,7 +177,7 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
     }
 
     // ---- Job match ----
-    if let Some(j) = &a.job_match {
+    if let Some(j) = a.job_match() {
         writeln!(w, "\n{}", "── JOB DESCRIPTION MATCH ──".bold())?;
         let pct = format!("{}%", j.match_percent);
         let pct = match j.match_percent {
@@ -226,10 +210,10 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
 
     // ---- Findings ----
     writeln!(w, "\n{}", "── FINDINGS ──".bold())?;
-    if a.findings.is_empty() {
+    if a.findings().is_empty() {
         writeln!(w, "  {}", "No issues detected.".green())?;
     }
-    for f in &a.findings {
+    for f in a.findings() {
         match f.severity {
             Severity::Error => writeln!(w, "  {} {}", "✗".red().bold(), f.message.red())?,
             Severity::Warning => writeln!(w, "  {} {}", "⚠".yellow().bold(), f.message.yellow())?,
@@ -244,13 +228,13 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
             "\n{}",
             "── RAW EXTRACTED TEXT (what the ATS ingests) ──".bold()
         )?;
-        for p in &a.pages {
+        for p in a.pages() {
             writeln!(w, "{}", format!("[page {}]", p.page).dimmed())?;
             writeln!(w, "{}", p.text)?;
             writeln!(w)?;
         }
-        if a.pages.iter().all(|p| p.text.trim().is_empty()) && !a.full_text.is_empty() {
-            writeln!(w, "{}", a.full_text)?;
+        if a.pages().iter().all(|p| p.text.trim().is_empty()) && !a.full_text().is_empty() {
+            writeln!(w, "{}", a.full_text())?;
         }
     }
 
@@ -260,9 +244,10 @@ pub fn render_report(a: &Analysis, opts: &ReportOptions, w: &mut impl Write) -> 
 #[cfg(test)]
 mod tests {
     use super::{bar, render_report, ReportOptions};
-    use crate::models::{Analysis, PageInfo, PageLayout, PageStatus};
-    use crate::scoring::compute_score;
-    use crate::skills::detect_skills;
+    use crate::analyze_extracted;
+    use crate::document::test_support::{extracted, page_with_layout};
+    use crate::models::PageLayout;
+    use crate::skills::default_taxonomy;
 
     fn filled(bar: &str) -> usize {
         bar.chars().filter(|c| *c == '█').count()
@@ -284,27 +269,19 @@ mod tests {
 
     #[test]
     fn render_report_writes_role_agnostic_skills_and_column_info() {
-        let mut a = Analysis {
-            file: "sample.pdf".into(),
-            skills: detect_skills("Skills: Rust, Docker, PostgreSQL"),
-            pages: vec![PageInfo {
-                page: 1,
-                words: 50,
-                lines: 10,
-                short_line_ratio: 0.2,
-                weird_glyphs: 0,
-                images: 0,
-                status: PageStatus::Suspicious,
-                layout: Some(PageLayout {
-                    estimated_columns: 2,
-                    reading_order_jumps: 1,
-                    tiny_text_segments: 0,
-                }),
-                text: "Hello world".into(),
-            }],
-            ..Default::default()
+        let layout = PageLayout {
+            estimated_columns: 2,
+            reading_order_jumps: 1,
+            tiny_text_segments: 0,
         };
-        compute_score(&mut a);
+        let page = page_with_layout("Skills: Rust, Docker, PostgreSQL", layout);
+        let a = analyze_extracted(
+            "sample.pdf".into(),
+            extracted(vec![page], false),
+            default_taxonomy(),
+            None,
+            None,
+        );
 
         let mut buf = Vec::new();
         render_report(&a, &ReportOptions::default(), &mut buf).unwrap();

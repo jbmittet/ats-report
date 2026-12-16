@@ -1,8 +1,10 @@
+mod cli;
+
 use anyhow::{Context, Result};
-use ats_inspector::cli::Args;
-use ats_inspector::report::print_report;
+use ats_inspector::report::{render_report, ReportOptions};
 use ats_inspector::{inspect_file, InspectError, InspectOptions};
 use clap::Parser;
+use cli::Args;
 use colored::Colorize;
 use std::collections::BTreeSet;
 use std::io::Write;
@@ -51,13 +53,13 @@ fn run(args: &Args) -> Result<ExitCode> {
 
     if args.text_only {
         let private: BTreeSet<String> = analysis
-            .full_text
+            .full_text()
             .chars()
             .filter(|c| ('\u{E000}'..='\u{F8FF}').contains(c))
             .map(|c| format!("U+{:04X}", c as u32))
             .collect();
         let mut out = std::io::stdout().lock();
-        writeln!(out, "{}", analysis.full_text).ok();
+        writeln!(out, "{}", analysis.full_text()).ok();
         if !private.is_empty() {
             eprintln!(
                 "Private-use characters found: {}",
@@ -68,7 +70,12 @@ fn run(args: &Args) -> Result<ExitCode> {
 
     let quiet = args.is_quiet();
     if !quiet {
-        print_report(&analysis, args);
+        // Like `println!`, a failed write to stdout (e.g. a closed pipe) is not an analysis error.
+        let _ = render_report(
+            &analysis,
+            &ReportOptions::from(args),
+            &mut std::io::stdout().lock(),
+        );
     }
 
     if let Some(target) = &args.json {
@@ -85,11 +92,11 @@ fn run(args: &Args) -> Result<ExitCode> {
     }
 
     if let Some(min) = args.fail_under {
-        if analysis.score.total < u32::from(min) {
+        if analysis.score().total() < u32::from(min) {
             eprintln!(
                 "{} score {} is below the required minimum of {}",
                 "error:".red().bold(),
-                analysis.score.total,
+                analysis.score().total(),
                 min
             );
             return Ok(ExitCode::FAILURE);

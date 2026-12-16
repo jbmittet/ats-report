@@ -11,11 +11,18 @@ path = "src/lib.rs"
 [[bin]]
 name = "ats-inspector"
 path = "src/main.rs"
+required-features = ["cli"]
+
+[features]
+default = ["cli"]
+# Dependencies only the command-line binary needs. Library users can opt out
+# with `default-features = false`.
+cli = ["dep:anyhow", "dep:clap"]
 
 [dependencies]
 aho-corasick = "1"
-anyhow = "1"
-clap = { version = "4", features = ["derive"] }
+anyhow = { version = "1", optional = true }
+clap = { version = "4", features = ["derive"], optional = true }
 colored = "2"
 lopdf = "0.34"
 pdf-extract = "0.7"

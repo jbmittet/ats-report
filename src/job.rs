@@ -97,12 +97,12 @@ pub fn job_match_with_taxonomy(
     taxonomy: &Taxonomy,
 ) -> JobMatch {
     let jd_skills = taxonomy.detect(jd_text);
-    let required: Vec<String> = jd_skills.all.clone();
+    let required: Vec<String> = jd_skills.all().to_vec();
 
     let (matched, missing): (Vec<String>, Vec<String>) = required
         .iter()
         .cloned()
-        .partition(|s| resume_skills.all.contains(s));
+        .partition(|s| resume_skills.contains(s));
 
     let match_percent = if required.is_empty() {
         0

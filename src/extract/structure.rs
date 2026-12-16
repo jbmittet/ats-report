@@ -1,23 +1,63 @@
-use crate::models::{Analysis, ExtractorKind, Finding, Severity};
+use crate::models::{ExtractorKind, Finding};
 use lopdf::{Document, Object};
 use std::path::Path;
 
-use super::{build_page_info_with_layout, extract, normalize_text, ExtractedPage};
+use super::{extract, ExtractedPage};
 
-/// Result of extracting pages, structure, and extractor notices from a PDF.
+/// The text an extractor recovered from a PDF.
+#[derive(Debug, Clone)]
+pub enum ExtractedContent {
+    /// One entry per PDF page, in page order.
+    Pages(Vec<ExtractedPage>),
+    /// Text of the whole document, for backends that cannot attribute text to pages.
+    WholeDocument { page_count: usize, text: String },
+}
+
+impl ExtractedContent {
+    /// Number of pages in the PDF (not the number of text entries).
+    pub fn page_count(&self) -> usize {
+        match self {
+            ExtractedContent::Pages(pages) => pages.len(),
+            ExtractedContent::WholeDocument { page_count, .. } => *page_count,
+        }
+    }
+
+    pub fn has_text(&self) -> bool {
+        match self {
+            ExtractedContent::Pages(pages) => pages.iter().any(|p| !p.text.trim().is_empty()),
+            ExtractedContent::WholeDocument { text, .. } => !text.trim().is_empty(),
+        }
+    }
+}
+
+/// What a single [`PdfExtractor`] returns.
+#[derive(Debug, Clone)]
+pub struct Extraction {
+    pub encrypted: bool,
+    pub content: ExtractedContent,
+}
+
+/// Result of running the extractor chain: the chosen extraction, which backend
+/// produced it, and notices about the backends that were tried before it.
 #[derive(Debug, Clone)]
 pub struct ExtractedDocument {
-    pub page_count: usize,
-    pub encrypted: bool,
     pub extractor: ExtractorKind,
-    pub pages: Vec<ExtractedPage>,
+    pub encrypted: bool,
+    pub content: ExtractedContent,
     pub notices: Vec<Finding>,
 }
 
 /// Pluggable PDF extraction backend.
+///
+/// Contract:
+/// - `kind()` names the backend that produced every `Ok` result of `extract_file`.
+/// - `Err` means this backend could not read the file; the chain then tries the next one.
+/// - `Ok` with no text is a valid result (for example a scanned PDF). The chain keeps it
+///   as a last resort and still asks later backends for text.
+/// - `ExtractedContent::Pages` holds exactly one entry per PDF page.
 pub trait PdfExtractor {
     fn kind(&self) -> ExtractorKind;
-    fn extract_file(&self, path: &Path) -> Result<ExtractedDocument, String>;
+    fn extract_file(&self, path: &Path) -> Result<Extraction, String>;
 }
 
 /// Primary extractor backed by bundled PDFium (provides text, images, encryption, and bounding boxes).
@@ -28,94 +68,60 @@ impl PdfExtractor for PdfiumExtractor {
         ExtractorKind::Pdfium
     }
 
-    fn extract_file(&self, path: &Path) -> Result<ExtractedDocument, String> {
+    fn extract_file(&self, path: &Path) -> Result<Extraction, String> {
         let out = extract(path)?;
-        Ok(ExtractedDocument {
-            page_count: out.pages.len(),
+        Ok(Extraction {
             encrypted: out.encrypted,
-            extractor: ExtractorKind::Pdfium,
-            pages: out.pages,
-            notices: Vec::new(),
+            content: ExtractedContent::Pages(out.pages),
         })
     }
 }
 
-/// Pure-Rust fallback extractor using `lopdf` (with `pdf-extract` whole-document fallback).
-pub struct LopdfFallbackExtractor;
+/// Pure-Rust per-page extractor using `lopdf`.
+pub struct LopdfExtractor;
 
-impl PdfExtractor for LopdfFallbackExtractor {
+impl PdfExtractor for LopdfExtractor {
     fn kind(&self) -> ExtractorKind {
         ExtractorKind::Lopdf
     }
 
-    fn extract_file(&self, path: &Path) -> Result<ExtractedDocument, String> {
+    fn extract_file(&self, path: &Path) -> Result<Extraction, String> {
         let doc = Document::load(path).map_err(|e| e.to_string())?;
-        let encrypted = doc.is_encrypted();
-        let pages_map = doc.get_pages();
-        let page_count = pages_map.len();
-
-        let mut pages = Vec::with_capacity(page_count);
-        for (&page_no, &page_id) in pages_map.iter() {
-            let text = doc.extract_text(&[page_no]).unwrap_or_default();
-            let images = count_page_images(&doc, page_id);
-            pages.push(ExtractedPage {
-                text,
-                images,
+        let pages = doc
+            .get_pages()
+            .iter()
+            .map(|(&page_no, &page_id)| ExtractedPage {
+                text: doc.extract_text(&[page_no]).unwrap_or_default(),
+                images: count_page_images(&doc, page_id),
                 layout: None,
-            });
-        }
+            })
+            .collect();
+        Ok(Extraction {
+            encrypted: doc.is_encrypted(),
+            content: ExtractedContent::Pages(pages),
+        })
+    }
+}
 
-        if pages.iter().any(|p| !p.text.trim().is_empty()) {
-            return Ok(ExtractedDocument {
-                page_count,
-                encrypted,
-                extractor: ExtractorKind::Lopdf,
-                pages,
-                notices: Vec::new(),
-            });
-        }
+/// Whole-document extractor using `pdf-extract` (no per-page text).
+pub struct PdfExtractExtractor;
 
-        // Whole-document fallback via `pdf-extract` when per-page `lopdf` yields no text.
-        let mut notices = Vec::new();
-        match pdf_extract::extract_text(path) {
-            Ok(full) if !full.trim().is_empty() => {
-                notices.push(Finding {
-                    severity: Severity::Info,
-                    message: "Per-page extraction returned no text; used whole-document extractor as fallback (per-page text unavailable).".into(),
-                });
-                Ok(ExtractedDocument {
-                    page_count,
-                    encrypted,
-                    extractor: ExtractorKind::PdfExtract,
-                    pages: vec![ExtractedPage {
-                        text: full,
-                        images: 0,
-                        layout: None,
-                    }],
-                    notices,
-                })
-            }
-            Ok(_) => Ok(ExtractedDocument {
-                page_count,
-                encrypted,
-                extractor: ExtractorKind::Lopdf,
-                pages,
-                notices,
-            }),
-            Err(e) => {
-                notices.push(Finding {
-                    severity: Severity::Error,
-                    message: format!("Text extraction failed: {e}"),
-                });
-                Ok(ExtractedDocument {
-                    page_count,
-                    encrypted,
-                    extractor: ExtractorKind::Lopdf,
-                    pages,
-                    notices,
-                })
-            }
-        }
+impl PdfExtractor for PdfExtractExtractor {
+    fn kind(&self) -> ExtractorKind {
+        ExtractorKind::PdfExtract
+    }
+
+    fn extract_file(&self, path: &Path) -> Result<Extraction, String> {
+        // `lopdf` supplies the page count and encryption flag that `pdf-extract` does not report.
+        let doc = Document::load(path).map_err(|e| e.to_string())?;
+        let text = pdf_extract::extract_text(path).map_err(|e| e.to_string())?;
+        Ok(Extraction {
+            encrypted: doc.is_encrypted(),
+            content: ExtractedContent::WholeDocument {
+                page_count: doc.get_pages().len(),
+                text,
+            },
+        })
     }
 }
 
@@ -160,7 +166,12 @@ fn count_page_images(doc: &Document, page_id: lopdf::ObjectId) -> usize {
     count
 }
 
-/// Run an ordered chain of extractors, falling back when an earlier backend fails.
+/// Run an ordered chain of extractors.
+///
+/// The first extraction that contains text wins. If no backend finds any text, the
+/// first successful (empty) extraction is returned, so a scanned PDF still yields
+/// its page and image counts. Notices describe only the backends tried before the
+/// chosen one.
 pub fn extract_with_chain(
     path: &Path,
     extractors: &[&dyn PdfExtractor],
@@ -169,131 +180,124 @@ pub fn extract_with_chain(
         return Err(e.to_string());
     }
 
-    let mut prior_failures: Vec<(ExtractorKind, String)> = Vec::new();
+    let mut notices: Vec<Finding> = Vec::new();
+    let mut failures: Vec<String> = Vec::new();
+    // First empty-but-successful extraction, with the number of notices recorded before it.
+    let mut first_empty: Option<(ExtractorKind, Extraction, usize)> = None;
 
     for extractor in extractors {
+        let kind = extractor.kind();
         match extractor.extract_file(path) {
-            Ok(mut doc) => {
-                let mut notices = Vec::new();
-                for (failed_kind, err) in prior_failures {
-                    notices.push(Finding {
-                        severity: Severity::Info,
-                        message: format!(
-                            "{failed_kind} extraction unavailable; falling back: {err}"
-                        ),
-                    });
+            Ok(extraction) if extraction.content.has_text() => {
+                return Ok(finish(kind, extraction, notices));
+            }
+            Ok(extraction) => {
+                if first_empty.is_none() {
+                    first_empty = Some((kind, extraction, notices.len()));
                 }
-                notices.append(&mut doc.notices);
-                doc.notices = notices;
-                return Ok(doc);
+                notices.push(Finding::info(format!(
+                    "{kind} extracted no text; falling back to the next extractor."
+                )));
             }
             Err(err) => {
-                prior_failures.push((extractor.kind(), err));
+                notices.push(Finding::info(format!(
+                    "{kind} extraction unavailable; falling back: {err}"
+                )));
+                failures.push(format!("{kind}: {err}"));
             }
         }
     }
 
-    let summary = prior_failures
-        .into_iter()
-        .map(|(k, e)| format!("{k}: {e}"))
-        .collect::<Vec<_>>()
-        .join("; ");
-    Err(if summary.is_empty() {
+    if let Some((kind, extraction, notices_before)) = first_empty {
+        notices.truncate(notices_before);
+        return Ok(finish(kind, extraction, notices));
+    }
+
+    Err(if failures.is_empty() {
         "no PDF extractors configured".to_string()
     } else {
-        summary
+        failures.join("; ")
     })
 }
 
-/// Extract a PDF using PDFium first, falling back to `lopdf` / `pdf-extract` only if PDFium fails.
-pub fn extract_document(path: &Path) -> Result<ExtractedDocument, String> {
-    let primary = PdfiumExtractor;
-    let fallback = LopdfFallbackExtractor;
-    extract_with_chain(path, &[&primary, &fallback])
+fn finish(
+    kind: ExtractorKind,
+    extraction: Extraction,
+    mut notices: Vec<Finding>,
+) -> ExtractedDocument {
+    if matches!(extraction.content, ExtractedContent::WholeDocument { .. }) {
+        notices.push(Finding::info(format!(
+            "{kind} extracted the document as a whole; per-page text is unavailable."
+        )));
+    }
+    ExtractedDocument {
+        extractor: kind,
+        encrypted: extraction.encrypted,
+        content: extraction.content,
+        notices,
+    }
 }
 
-/// Populate the extraction portion of an `Analysis` from an `ExtractedDocument`.
-pub fn build_analysis_from_extracted(file: String, extracted: ExtractedDocument) -> Analysis {
-    let mut a = Analysis {
-        file,
-        extractor: extracted.extractor,
-        findings: extracted.notices,
-        ..Default::default()
-    };
-
-    a.structure.encrypted = extracted.encrypted;
-    a.structure.page_count = extracted.page_count;
-
-    let mut total_images = 0usize;
-    for (index, page) in extracted.pages.into_iter().enumerate() {
-        let page_no = if extracted.extractor == ExtractorKind::PdfExtract {
-            1
-        } else {
-            index + 1
-        };
-        total_images += page.images;
-        a.pages.push(build_page_info_with_layout(
-            page_no,
-            normalize_text(&page.text),
-            page.images,
-            page.layout,
-        ));
-    }
-
-    a.structure.image_count = total_images;
-    a.full_text = a
-        .pages
-        .iter()
-        .map(|p| p.text.as_str())
-        .collect::<Vec<_>>()
-        .join("\n\n");
-    a.structure.total_chars = a.full_text.chars().count();
-    a.structure.total_words = a.full_text.split_whitespace().count();
-    a
+/// Extract a PDF with PDFium, falling back to `lopdf`, then `pdf-extract`.
+pub fn extract_document(path: &Path) -> Result<ExtractedDocument, String> {
+    extract_with_chain(
+        path,
+        &[&PdfiumExtractor, &LopdfExtractor, &PdfExtractExtractor],
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::Severity;
 
-    struct FailingExtractor;
-    impl PdfExtractor for FailingExtractor {
-        fn kind(&self) -> ExtractorKind {
-            ExtractorKind::Pdfium
-        }
-        fn extract_file(&self, _path: &Path) -> Result<ExtractedDocument, String> {
-            Err("simulated pdfium failure".into())
-        }
+    /// Stub backend returning a fixed outcome.
+    struct Stub {
+        kind: ExtractorKind,
+        outcome: Result<&'static str, &'static str>,
     }
 
-    struct StubExtractor;
-    impl PdfExtractor for StubExtractor {
+    impl PdfExtractor for Stub {
         fn kind(&self) -> ExtractorKind {
-            ExtractorKind::Lopdf
+            self.kind
         }
-        fn extract_file(&self, _path: &Path) -> Result<ExtractedDocument, String> {
-            Ok(ExtractedDocument {
-                page_count: 1,
+        fn extract_file(&self, _path: &Path) -> Result<Extraction, String> {
+            let text = self.outcome.map_err(str::to_string)?;
+            Ok(Extraction {
                 encrypted: false,
-                extractor: ExtractorKind::Lopdf,
-                pages: vec![ExtractedPage {
-                    text: "Jane Doe\njane@example.com\nExperience\n".into(),
+                content: ExtractedContent::Pages(vec![ExtractedPage {
+                    text: text.into(),
                     images: 0,
                     layout: None,
-                }],
-                notices: Vec::new(),
+                }]),
             })
         }
     }
 
+    const FAILS: Stub = Stub {
+        kind: ExtractorKind::Pdfium,
+        outcome: Err("simulated pdfium failure"),
+    };
+    const EMPTY: Stub = Stub {
+        kind: ExtractorKind::Pdfium,
+        outcome: Ok("   "),
+    };
+    const TEXT: Stub = Stub {
+        kind: ExtractorKind::Lopdf,
+        outcome: Ok("Jane Doe\njane@example.com\nExperience\n"),
+    };
+
+    fn existing_file() -> std::path::PathBuf {
+        // Any existing file works: stub extractors don't parse it.
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml")
+    }
+
     #[test]
     fn fallback_chain_recovers_and_records_info_notice() {
-        // Point at any existing file (Cargo.toml) since stub extractors don't parse it.
-        let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("Cargo.toml");
-        let doc = extract_with_chain(&path, &[&FailingExtractor, &StubExtractor])
+        let doc = extract_with_chain(&existing_file(), &[&FAILS, &TEXT])
             .expect("fallback should succeed");
         assert_eq!(doc.extractor, ExtractorKind::Lopdf);
-        assert_eq!(doc.pages.len(), 1);
+        assert_eq!(doc.content.page_count(), 1);
         assert!(doc
             .notices
             .iter()
@@ -301,9 +305,40 @@ mod tests {
     }
 
     #[test]
+    fn an_empty_extraction_falls_through_to_a_backend_with_text() {
+        let doc = extract_with_chain(&existing_file(), &[&EMPTY, &TEXT]).unwrap();
+        assert_eq!(doc.extractor, ExtractorKind::Lopdf);
+        assert!(doc.content.has_text());
+        assert!(doc.notices[0].message.contains("extracted no text"));
+    }
+
+    #[test]
+    fn when_no_backend_finds_text_the_first_successful_one_is_kept_without_notices() {
+        let doc = extract_with_chain(&existing_file(), &[&EMPTY, &FAILS]).unwrap();
+        assert_eq!(doc.extractor, ExtractorKind::Pdfium);
+        assert!(!doc.content.has_text());
+        assert!(doc.notices.is_empty(), "{:?}", doc.notices);
+    }
+
+    #[test]
+    fn the_chain_fails_when_every_backend_fails() {
+        let err = extract_with_chain(&existing_file(), &[&FAILS]).unwrap_err();
+        assert!(err.contains("simulated pdfium failure"));
+    }
+
+    #[test]
     fn fallback_chain_fails_on_missing_file() {
         let missing = Path::new("/nonexistent/path/to/resume.pdf");
-        let err = extract_with_chain(missing, &[&StubExtractor]).unwrap_err();
+        let err = extract_with_chain(missing, &[&TEXT]).unwrap_err();
         assert!(!err.is_empty());
+    }
+
+    #[test]
+    fn whole_document_page_count_comes_from_the_content() {
+        let content = ExtractedContent::WholeDocument {
+            page_count: 3,
+            text: "x".into(),
+        };
+        assert_eq!(content.page_count(), 3);
     }
 }
