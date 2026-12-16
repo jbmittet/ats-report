@@ -1,9 +1,12 @@
-//! Bundled PDFium: installing and binding the shared library, and the PDFium extractor.
+//! Bundled PDFium: loading the shared library, and the PDFium extractor.
 
 use pdfium_render::prelude::*;
 use std::ffi::OsString;
 use std::fs;
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use super::layout::{analyze_page_layout, TextBox};
 use super::{ExtractedContent, ExtractedPage, Extraction, PdfExtractor};
@@ -11,21 +14,30 @@ use crate::models::ExtractorKind;
 
 static PDFIUM_LIB_BYTES: &[u8] = include_bytes!(env!("PDFIUM_SO_PATH"));
 const PDFIUM_LIB_NAME: &str = env!("PDFIUM_LIB_NAME");
-const PDFIUM_SHA256: &str = env!("PDFIUM_SHA256");
+
+/// Name prefix of the private per-run folders holding a copy of the library.
+const RUN_FOLDER_PREFIX: &str = "ats-inspector-run-";
+
+/// Leftover run folders older than this are deleted. Writing and loading the
+/// copy takes milliseconds, so this never removes a copy another instance is
+/// about to load; a copy that is still loaded (Windows) cannot be deleted anyway.
+const STALE_AFTER: Duration = Duration::from_secs(60);
 
 /// Where [`PdfiumExtractor`] loads the PDFium shared library from.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PdfiumLibrary {
-    /// The copy embedded in this binary, installed (and verified) under `cache_dir`.
-    Bundled { cache_dir: PathBuf },
+    /// The copy embedded in this binary. Each load writes it to a new folder
+    /// inside `dir` that only the current user can open, loads it from there,
+    /// and deletes it again.
+    Bundled { dir: PathBuf },
     /// An existing PDFium shared library.
     Path(PathBuf),
 }
 
 impl PdfiumLibrary {
-    /// `PDFIUM_LIB_PATH` if it is set, otherwise the bundled copy in the
-    /// platform's cache directory. This is the only place the PDFium backend
-    /// reads the process environment.
+    /// `PDFIUM_LIB_PATH` if it is set, otherwise the bundled copy, written to
+    /// the platform's cache directory. This is the only place the PDFium
+    /// backend reads the process environment.
     pub fn from_env() -> Self {
         Self::from_vars(|key| std::env::var_os(key))
     }
@@ -36,14 +48,19 @@ impl PdfiumLibrary {
             return Self::Path(PathBuf::from(custom));
         }
         Self::Bundled {
-            cache_dir: cache_root(&var),
+            dir: bundled_dir(&var),
         }
     }
 }
 
-/// Platform-appropriate cache directory for the unpacked bundled PDFium binary.
-/// Prefers user cache directories over `/tmp` to avoid `noexec` mounts on hardened Linux hosts.
-fn cache_root(var: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
+/// Directory for the private per-run copies of the bundled library.
+///
+/// Prefers user cache directories over `/tmp` to avoid `noexec` mounts on
+/// hardened Linux hosts. The fallback is the temp directory itself, not a
+/// subfolder that another user could create first: `/tmp` is sticky (nobody
+/// else can rename or delete our folders) and macOS and Windows temp
+/// directories are per user.
+fn bundled_dir(var: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
     #[cfg(target_os = "macos")]
     if let Some(home) = var("HOME") {
         return PathBuf::from(home).join("Library/Caches/ats-inspector");
@@ -64,94 +81,127 @@ fn cache_root(var: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
         }
     }
 
-    std::env::temp_dir().join("ats-inspector")
+    std::env::temp_dir()
 }
 
-/// Path of the bundled library inside `cache_dir`, versioned by its checksum.
-fn bundled_library_path(cache_dir: &Path) -> PathBuf {
-    let sha_prefix = &PDFIUM_SHA256[..PDFIUM_SHA256.len().min(16)];
-    cache_dir
-        .join(format!("pdfium-{sha_prefix}"))
-        .join(PDFIUM_LIB_NAME)
+/// A copy of the library in a folder that this process created and that only
+/// the current user can open. Nobody else can replace the file between writing
+/// and loading it, so it needs no verification. Dropping it deletes the folder
+/// (on Windows that fails while the library is loaded; a later run cleans up).
+struct PrivateCopy {
+    folder: PathBuf,
+    file: PathBuf,
 }
 
-/// Make sure the file at `path` holds exactly `bytes`.
-///
-/// An existing file is trusted only if it matches byte for byte, so a truncated or
-/// replaced library is rewritten instead of being loaded. A new copy is written to a
-/// temporary name, flushed to disk, and renamed into place, so neither a crash nor a
-/// concurrent process can leave a partial library under the final name.
-fn install_verified(path: &Path, bytes: &[u8]) -> Result<(), String> {
-    if is_intact(path, bytes) {
-        return Ok(());
+impl PrivateCopy {
+    fn write(dir: &Path, file_name: &str, bytes: &[u8]) -> io::Result<Self> {
+        let folder = create_private_folder(dir)?;
+        let copy = Self {
+            file: folder.join(file_name),
+            folder,
+        };
+        let mut file = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&copy.file)?;
+        file.write_all(bytes)?;
+        Ok(copy)
     }
+}
 
-    let dir = path
-        .parent()
-        .ok_or_else(|| "invalid PDFium library path".to_string())?;
-    let file_name = path
-        .file_name()
-        .ok_or_else(|| "invalid PDFium library path".to_string())?;
-    fs::create_dir_all(dir).map_err(|e| format!("create PDFium cache directory: {e}"))?;
-
-    let tmp = dir.join(format!(
-        "{}.tmp-{}",
-        file_name.to_string_lossy(),
-        std::process::id()
-    ));
-    if let Err(e) = write_synced(&tmp, bytes) {
-        let _ = fs::remove_file(&tmp);
-        return Err(format!("write embedded PDFium: {e}"));
+impl Drop for PrivateCopy {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.folder);
     }
+}
 
-    // Windows cannot rename over an existing (here: corrupt) file.
-    #[cfg(windows)]
-    let _ = fs::remove_file(path);
-
-    if let Err(e) = fs::rename(&tmp, path) {
-        let _ = fs::remove_file(&tmp);
-        // Another process may have installed an intact copy at the same moment.
-        if !is_intact(path, bytes) {
-            return Err(format!("install embedded PDFium: {e}"));
+/// Create a new, uniquely named folder in `dir`. Creation fails if the name
+/// already exists, so nobody can prepare the folder (or a symlink) in advance.
+/// On Unix only the owner can open it (mode 0700).
+fn create_private_folder(dir: &Path) -> io::Result<PathBuf> {
+    static COUNTER: AtomicU32 = AtomicU32::new(0);
+    for _ in 0..16 {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0);
+        let folder = dir.join(format!(
+            "{RUN_FOLDER_PREFIX}{}-{}-{nanos}",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        let mut builder = fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
+        }
+        match builder.create(&folder) {
+            Ok(()) => return Ok(folder),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
         }
     }
-    sync_dir(dir);
-    Ok(())
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "could not create a unique folder for the PDFium copy",
+    ))
 }
 
-fn is_intact(path: &Path, bytes: &[u8]) -> bool {
-    fs::metadata(path).is_ok_and(|m| m.len() == bytes.len() as u64)
-        && fs::read(path).is_ok_and(|on_disk| on_disk == bytes)
-}
-
-fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write;
-    let mut file = fs::File::create(path)?;
-    file.write_all(bytes)?;
-    file.sync_all()
-}
-
-/// Persist the rename itself (the directory entry) where the platform allows it.
-fn sync_dir(dir: &Path) {
-    #[cfg(unix)]
-    if let Ok(d) = fs::File::open(dir) {
-        let _ = d.sync_all();
+/// Delete leftover run folders (from Windows runs or crashes) and folders of the
+/// earlier shared cache, once they are older than `max_age`. Failures are
+/// ignored: a copy that is still loaded stays until a later run.
+fn remove_stale_copies(dir: &Path, max_age: Duration) {
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        if !(name.starts_with(RUN_FOLDER_PREFIX) || is_legacy_cache_folder(&name)) {
+            continue;
+        }
+        // `DirEntry::metadata` does not follow symlinks.
+        let Ok(meta) = entry.metadata() else {
+            continue;
+        };
+        let stale = meta.is_dir()
+            && meta
+                .modified()
+                .ok()
+                .and_then(|modified| modified.elapsed().ok())
+                .is_some_and(|age| age >= max_age);
+        if stale {
+            let _ = fs::remove_dir_all(entry.path());
+        }
     }
-    #[cfg(not(unix))]
-    let _ = dir;
+}
+
+/// Folders of the earlier shared cache: `pdfium-` and 16 hex digits of the checksum.
+fn is_legacy_cache_folder(name: &str) -> bool {
+    name.strip_prefix("pdfium-")
+        .is_some_and(|rest| rest.len() == 16 && rest.bytes().all(|b| b.is_ascii_hexdigit()))
+}
+
+fn bind_bundled(dir: &Path) -> Result<Pdfium, String> {
+    fs::create_dir_all(dir)
+        .map_err(|e| format!("create PDFium directory '{}': {e}", dir.display()))?;
+    remove_stale_copies(dir, STALE_AFTER);
+    let copy = PrivateCopy::write(dir, PDFIUM_LIB_NAME, PDFIUM_LIB_BYTES)
+        .map_err(|e| format!("write embedded PDFium: {e}"))?;
+    let bindings = Pdfium::bind_to_library(&copy.file).map_err(|e| format!("bind PDFium: {e}"))?;
+    // The loaded library stays usable after its file is deleted.
+    drop(copy);
+    Ok(Pdfium::new(bindings))
 }
 
 fn bind(library: &PdfiumLibrary) -> Result<Pdfium, String> {
-    let bindings = match library {
+    match library {
         PdfiumLibrary::Path(path) => Pdfium::bind_to_library(path)
-            .map_err(|e| format!("bind PDFium library '{}': {e}", path.display()))?,
-        PdfiumLibrary::Bundled { cache_dir } => {
-            let path = bundled_library_path(cache_dir);
-            install_verified(&path, PDFIUM_LIB_BYTES)?;
-            Pdfium::bind_to_library(&path).map_err(|e| format!("bind PDFium: {e}"))?
-        }
-    };
-    Ok(Pdfium::new(bindings))
+            .map(Pdfium::new)
+            .map_err(|e| format!("bind PDFium library '{}': {e}", path.display())),
+        PdfiumLibrary::Bundled { dir } => bind_bundled(dir),
+    }
 }
 
 /// Primary extractor backed by PDFium (provides text, images, encryption, and bounding boxes).
@@ -242,6 +292,25 @@ mod tests {
         move |key| pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v.clone())
     }
 
+    fn scratch_dir(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "ats-inspector-pdfium-test-{}-{name}",
+            std::process::id()
+        ));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn entries(dir: &Path) -> Vec<String> {
+        let mut names: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        names.sort();
+        names
+    }
+
     #[test]
     fn pdfium_lib_path_selects_an_existing_library() {
         let library = PdfiumLibrary::from_vars(vars(&[("PDFIUM_LIB_PATH", "/opt/libpdfium.so")]));
@@ -254,7 +323,7 @@ mod tests {
         assert_eq!(
             library,
             PdfiumLibrary::Bundled {
-                cache_dir: std::env::temp_dir().join("ats-inspector")
+                dir: std::env::temp_dir()
             }
         );
     }
@@ -266,72 +335,71 @@ mod tests {
         assert_eq!(
             library,
             PdfiumLibrary::Bundled {
-                cache_dir: "/Users/someone/Library/Caches/ats-inspector".into()
+                dir: "/Users/someone/Library/Caches/ats-inspector".into()
             }
         );
     }
 
     #[test]
-    fn library_path_uses_platform_library_name_and_sha_prefix() {
-        let path = bundled_library_path(Path::new("cache"));
-        assert_eq!(
-            path.file_name().and_then(|n| n.to_str()),
-            Some(PDFIUM_LIB_NAME)
-        );
-        let parent = path
-            .parent()
-            .and_then(|p| p.file_name())
-            .and_then(|n| n.to_str())
-            .unwrap_or("");
-        assert!(parent.starts_with("pdfium-"), "parent was {parent}");
-    }
-
-    fn scratch_path(name: &str) -> PathBuf {
-        std::env::temp_dir()
-            .join(format!("ats-inspector-pdfium-test-{}", std::process::id()))
-            .join(name)
-    }
-
-    #[test]
-    fn install_verified_writes_a_missing_library() {
-        let path = scratch_path("missing.bin");
-        let _ = fs::remove_file(&path);
-        install_verified(&path, b"library bytes").unwrap();
-        assert_eq!(fs::read(&path).unwrap(), b"library bytes");
-        let _ = fs::remove_file(&path);
-    }
-
-    #[test]
-    fn install_verified_rewrites_truncated_or_tampered_libraries() {
-        for (name, stale) in [
-            ("truncated.bin", &b"library"[..]),
-            ("tampered.bin", &b"LIBRARY BYTES"[..]),
-        ] {
-            let path = scratch_path(name);
-            fs::create_dir_all(path.parent().unwrap()).unwrap();
-            fs::write(&path, stale).unwrap();
-            assert!(!is_intact(&path, b"library bytes"));
-            install_verified(&path, b"library bytes").unwrap();
-            assert_eq!(fs::read(&path).unwrap(), b"library bytes", "{name}");
-            let _ = fs::remove_file(&path);
+    fn a_private_copy_holds_the_bytes_and_is_deleted_when_dropped() {
+        let dir = scratch_dir("copy");
+        let copy = PrivateCopy::write(&dir, "libpdfium.test", b"library bytes").unwrap();
+        assert_eq!(fs::read(&copy.file).unwrap(), b"library bytes");
+        assert!(copy.folder.starts_with(&dir));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(&copy.folder).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o700, "folder mode {mode:o}");
         }
+        drop(copy);
+        assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]
-    fn install_verified_leaves_no_temporary_files_behind() {
-        let path = scratch_path("clean.bin");
-        let _ = fs::remove_file(&path);
-        install_verified(&path, b"library bytes").unwrap();
-        let leftovers: Vec<_> = fs::read_dir(path.parent().unwrap())
-            .unwrap()
-            .filter_map(|e| e.ok())
-            .filter(|e| {
-                e.file_name()
-                    .to_string_lossy()
-                    .starts_with("clean.bin.tmp-")
-            })
-            .collect();
-        assert!(leftovers.is_empty());
-        let _ = fs::remove_file(&path);
+    fn every_copy_gets_its_own_folder() {
+        let dir = scratch_dir("unique");
+        let first = PrivateCopy::write(&dir, "lib", b"1").unwrap();
+        let second = PrivateCopy::write(&dir, "lib", b"2").unwrap();
+        assert_ne!(first.folder, second.folder);
+        assert_eq!(fs::read(&first.file).unwrap(), b"1");
+        drop((first, second));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stale_cleanup_removes_only_old_run_and_legacy_cache_folders() {
+        let dir = scratch_dir("stale");
+        for folder in [
+            "ats-inspector-run-1-0-0",
+            "pdfium-858f0676a1ac5b66",
+            "pdfium-notes",
+            "unrelated",
+        ] {
+            fs::create_dir(dir.join(folder)).unwrap();
+        }
+        fs::write(dir.join("ats-inspector-run-file"), "not a folder").unwrap();
+
+        remove_stale_copies(&dir, Duration::from_secs(3600));
+        assert_eq!(entries(&dir).len(), 5, "fresh folders are kept");
+
+        remove_stale_copies(&dir, Duration::ZERO);
+        assert_eq!(
+            entries(&dir),
+            vec!["ats-inspector-run-file", "pdfium-notes", "unrelated"]
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_bundled_library_loads_and_leaves_nothing_behind() {
+        let dir = scratch_dir("bind");
+        let pdfium = bind(&PdfiumLibrary::Bundled { dir: dir.clone() });
+        assert!(pdfium.is_ok(), "{:?}", pdfium.err());
+        #[cfg(unix)]
+        assert!(entries(&dir).is_empty(), "{:?}", entries(&dir));
+        drop(pdfium);
+        let _ = fs::remove_dir_all(&dir);
     }
 }

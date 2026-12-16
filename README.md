@@ -30,7 +30,7 @@ No system libraries need to be installed manually.
 
 ## Supported platforms
 
-PDFium binaries are fetched from [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) based on the target OS and architecture. The release is pinned in `build.rs` (`PDFIUM_RELEASE`) so builds are reproducible.
+PDFium binaries are fetched from [bblanchon/pdfium-binaries](https://github.com/bblanchon/pdfium-binaries) based on the target OS and architecture. The release is pinned in `build.rs` (`PDFIUM_RELEASE`) so builds are reproducible, and the SHA-256 of the PDFium library is pinned for every platform below, so a tampered or corrupted download fails the build.
 
 | OS      | Architectures       |
 |---------|---------------------|
@@ -156,7 +156,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   a role profile.
 - `PdfiumExtractor::new(PdfiumLibrary::Path(..))` uses an existing PDFium library;
   the default (`PdfiumExtractor::from_env`) honours `PDFIUM_LIB_PATH` and otherwise
-  installs the bundled copy in your user cache directory.
+  loads the library embedded in the binary. Nothing is downloaded at runtime: each run
+  writes the embedded library to a new private folder in your user cache directory,
+  loads it from there and deletes it right away (on Windows, where a loaded library
+  can't be deleted, a later run removes it).
 
 The result types are in `ats_inspector::models`; everything not listed here is
 internal.
@@ -184,7 +187,7 @@ Finally generate samples with `python3 make_samples.py`, three files (low_score.
 - **`PDFium archive did not contain ...`**: the archive layout differs from what `pdfium_asset()` expects. List the archive contents with `tar tz` and update the path in `build.rs`.
 - **`undefined symbol` or `LoadLibraryError`**: the `chromium/` tag in `build.rs` does not match the `pdfium-render` version. Keep them aligned (`pdfium-render` 0.8.x defaults to `pdfium_7543`).
 - **Falls back to `lopdf`**: PDFium failed to load. The report includes the reason under Findings. To use a PDFium library you already have, set `PDFIUM_LIB_PATH` to its path.
-- **`No pinned SHA-256 for the PDFium library` build warning**: only macOS arm64 has a pinned checksum in `build.rs`. On other platforms, set `PDFIUM_EXPECTED_SHA256` to the library's SHA-256 (or pin it in `build.rs`) to verify it.
+- **`PDFium SHA-256 mismatch` build error**: the unpacked library does not match the checksum pinned in `build.rs` for your platform. This happens after changing `PDFIUM_RELEASE` without updating the pins, or with a `PDFIUM_ARCHIVE_PATH` archive from another release. Update the pins as the comment above `PDFIUM_RELEASE` describes, or set `PDFIUM_EXPECTED_SHA256` to the library's SHA-256.
 
 ## Limitations
 

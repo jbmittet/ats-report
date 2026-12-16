@@ -8,14 +8,19 @@ use tar::Archive;
 
 // Pin a release so builds are reproducible. Check the latest tag at
 // https://github.com/bblanchon/pdfium-binaries/releases and update as needed.
+//
+// When changing the release, update every `sha256` below: download each archive
+// from the release, check it against the SHA-256 digest GitHub lists for the
+// asset, and hash the shared library inside it (`lib_rel`). Until then, builds
+// fail with a checksum mismatch instead of using an unverified library.
 const PDFIUM_RELEASE: &str = "chromium/7543";
 
 struct PdfiumAsset {
     archive: &'static str,
     lib_rel: &'static str,
     lib_name: &'static str,
-    /// Optional pinned SHA-256 of the unpacked shared library for integrity verification.
-    expected_sha256: Option<&'static str>,
+    /// Pinned SHA-256 of the unpacked shared library (`lib_rel`) in this release.
+    sha256: &'static str,
 }
 
 /// Returns archive & library metadata for the build target.
@@ -27,45 +32,43 @@ fn pdfium_asset() -> Result<PdfiumAsset, String> {
             archive: "pdfium-linux-x64.tgz",
             lib_rel: "lib/libpdfium.so",
             lib_name: "libpdfium.so",
-            expected_sha256: None,
+            sha256: "2383a414050dd21ae5300b119ad8a72360ef92cff820b4c685c047dc272c2794",
         }),
         ("linux", "aarch64") => Ok(PdfiumAsset {
             archive: "pdfium-linux-arm64.tgz",
             lib_rel: "lib/libpdfium.so",
             lib_name: "libpdfium.so",
-            expected_sha256: None,
+            sha256: "deab139b06cba02552d0d695eb4789600da41a2df9d9176f3ec5ce477bff53a8",
         }),
         ("linux", "arm") => Ok(PdfiumAsset {
             archive: "pdfium-linux-arm.tgz",
             lib_rel: "lib/libpdfium.so",
             lib_name: "libpdfium.so",
-            expected_sha256: None,
+            sha256: "bb857d7f42c2bb1a3d48939fe6d41a5077abbb4ff662b66c4ea8390ef19b9ca5",
         }),
         ("macos", "x86_64") => Ok(PdfiumAsset {
             archive: "pdfium-mac-x64.tgz",
             lib_rel: "lib/libpdfium.dylib",
             lib_name: "libpdfium.dylib",
-            expected_sha256: None,
+            sha256: "c4ae7ca1583e04449d07f1985ce258a3f935583279fd46fa89f528106301b929",
         }),
         ("macos", "aarch64") => Ok(PdfiumAsset {
             archive: "pdfium-mac-arm64.tgz",
             lib_rel: "lib/libpdfium.dylib",
             lib_name: "libpdfium.dylib",
-            expected_sha256: Some(
-                "858f0676a1ac5b666673fc6e56b4401f95907a3fc66fa4635d626097a04c205b",
-            ),
+            sha256: "858f0676a1ac5b666673fc6e56b4401f95907a3fc66fa4635d626097a04c205b",
         }),
         ("windows", "x86_64") => Ok(PdfiumAsset {
             archive: "pdfium-win-x64.tgz",
             lib_rel: "bin/pdfium.dll",
             lib_name: "pdfium.dll",
-            expected_sha256: None,
+            sha256: "6b963c2be9cacbaa0c0c7f4bf6d20d2fd16729ebdaa9989978b0f7b119c1c1cb",
         }),
         ("windows", "aarch64") => Ok(PdfiumAsset {
             archive: "pdfium-win-arm64.tgz",
             lib_rel: "bin/pdfium.dll",
             lib_name: "pdfium.dll",
-            expected_sha256: None,
+            sha256: "368986d82c11a22e0c53728873899cf864dbd7b32a42214a660ac30fe8ba37f4",
         }),
         _ => Err(format!("no PDFium binary available for {os}/{arch}")),
     }
@@ -133,26 +136,17 @@ fn main() {
     let lib_bytes = fs::read(&library).expect("read unpacked PDFium library for checksum");
     let actual_sha = sha256_hex(&lib_bytes);
 
-    let expected_sha = env::var("PDFIUM_EXPECTED_SHA256")
-        .ok()
-        .or_else(|| asset.expected_sha256.map(str::to_string));
-    match expected_sha {
-        Some(expected) => {
-            if !actual_sha.eq_ignore_ascii_case(expected.trim()) {
-                panic!(
-                    "PDFium SHA-256 mismatch for {}: expected {}, got {}",
-                    library.display(),
-                    expected.trim(),
-                    actual_sha
-                );
-            }
-        }
-        // Say so instead of silently skipping the integrity check.
-        None => println!(
-            "cargo:warning=No pinned SHA-256 for the PDFium library in {}; it is not integrity-checked. \
-             Set PDFIUM_EXPECTED_SHA256 (or pin it in build.rs) to verify it.",
-            asset.archive
-        ),
+    // `PDFIUM_EXPECTED_SHA256` replaces the pin, e.g. for a `PDFIUM_ARCHIVE_PATH`
+    // archive from another release.
+    let expected_sha =
+        env::var("PDFIUM_EXPECTED_SHA256").unwrap_or_else(|_| asset.sha256.to_string());
+    if !actual_sha.eq_ignore_ascii_case(expected_sha.trim()) {
+        panic!(
+            "PDFium SHA-256 mismatch for {}: expected {}, got {}",
+            library.display(),
+            expected_sha.trim(),
+            actual_sha
+        );
     }
 
     let library = fs::canonicalize(&library).unwrap_or(library);
