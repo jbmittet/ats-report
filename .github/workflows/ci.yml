@@ -21,10 +21,19 @@ jobs:
           components: rustfmt
       - run: cargo fmt --all --check
 
+  # Clippy and the tests run on every OS: each compiles code that only exists
+  # on its platform (the PDFium library choice and cache directory, for example).
   clippy:
-    name: Clippy
-    runs-on: ubuntu-latest
+    name: Clippy (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
+      # Keep line endings as committed (LF): Windows runners convert them to
+      # CRLF on checkout by default, which would change the test fixtures.
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
@@ -35,9 +44,14 @@ jobs:
       - run: cargo clippy --all-targets -- -D warnings
 
   test:
-    name: Tests
-    runs-on: ubuntu-latest
+    name: Tests (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
     steps:
+      - run: git config --global core.autocrlf false
       - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2

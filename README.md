@@ -184,7 +184,7 @@ Finally generate samples with `python3 make_samples.py`, three files (low_score.
 
 ## Continuous integration
 
-GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request, on Linux. Each check is a separate job, so a failed run shows which one broke. To run the same checks locally before pushing:
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request. Clippy and the tests run on Linux, macOS and Windows; the other checks run on Linux only, since their result is the same on every OS. Each check is a separate job, so a failed run shows which one broke. To run the same checks locally before pushing:
 
 ```bash
 cargo fmt --all --check                          # formatting
@@ -194,7 +194,7 @@ cargo build --lib --no-default-features          # the library builds without th
 RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --lib   # docs build without warnings (e.g. broken links)
 ```
 
-CI caches the build output, including the PDFium library, so most runs skip the PDFium download. macOS and Windows are not tested in CI.
+CI caches the build output, including the PDFium library, so most runs skip the PDFium download. On Windows, CI checks out files with LF line endings, as committed, so the test fixtures match the other platforms.
 
 ## Troubleshooting
 
