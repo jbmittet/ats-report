@@ -182,6 +182,20 @@ Sample PDFs at three quality levels can be generated with the Python script in `
 Create a virtual environment from the tools folder with `python3 -m venv .venv` and activate it with `source .venv/bin/activate` and then finally do a `pip install -r requirements.txt`
 Finally generate samples with `python3 make_samples.py`, three files (low_score.pdf, middle_score.pdf and high_score.pdf) will be generated in the root folder of the project.
 
+## Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request, on Linux. Each check is a separate job, so a failed run shows which one broke. To run the same checks locally before pushing:
+
+```bash
+cargo fmt --all --check                          # formatting
+cargo clippy --all-targets -- -D warnings        # lints, warnings are errors
+cargo test --locked                              # all tests; fails if Cargo.lock is out of date
+cargo build --lib --no-default-features          # the library builds without the CLI dependencies
+RUSTDOCFLAGS="-D warnings" cargo doc --no-deps --lib   # docs build without warnings (e.g. broken links)
+```
+
+CI caches the build output, including the PDFium library, so most runs skip the PDFium download. macOS and Windows are not tested in CI.
+
 ## Troubleshooting
 
 - **`PDFium archive did not contain ...`**: the archive layout differs from what `pdfium_asset()` expects. List the archive contents with `tar tz` and update the path in `build.rs`.
