@@ -198,30 +198,30 @@ jobs:
           cat > homebrew-tap/Formula/ats-report.rb <<EOF
           class AtsReport < Formula
             desc "Shows what an Applicant Tracking System sees in a PDF resume"
-            homepage "https://github.com/jbmittet/ats_report"
+            homepage "https://github.com/jbmittet/ats-report"
             version "${VERSION}"
             license "MIT"
 
             on_macos do
               on_arm do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-aarch64-apple-darwin.tar.gz"
+                url "https://github.com/jbmittet/ats-report/releases/download/${TAG}/ats-report-${TAG}-aarch64-apple-darwin.tar.gz"
                 sha256 "${SHA_MAC_ARM}"
               end
 
               on_intel do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-x86_64-apple-darwin.tar.gz"
+                url "https://github.com/jbmittet/ats-report/releases/download/${TAG}/ats-report-${TAG}-x86_64-apple-darwin.tar.gz"
                 sha256 "${SHA_MAC_X64}"
               end
             end
 
             on_linux do
               on_arm do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-aarch64-unknown-linux-gnu.tar.gz"
+                url "https://github.com/jbmittet/ats-report/releases/download/${TAG}/ats-report-${TAG}-aarch64-unknown-linux-gnu.tar.gz"
                 sha256 "${SHA_LIN_ARM}"
               end
 
               on_intel do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
+                url "https://github.com/jbmittet/ats-report/releases/download/${TAG}/ats-report-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
                 sha256 "${SHA_LIN_X64}"
               end
             end
