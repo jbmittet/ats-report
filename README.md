@@ -126,7 +126,7 @@ it with `default-features = false` (this leaves out `clap`, `anyhow` and `colore
 
 ```toml
 [dependencies]
-ats-report = { path = "../ats_report", default-features = false }
+ats-report = { path = "../ats-report", default-features = false }
 ```
 
 ```rust
