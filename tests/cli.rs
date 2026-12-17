@@ -7,7 +7,7 @@ use common::{TempFile, TempPdf};
 use std::process::{Command, Output};
 
 fn bin() -> Command {
-    Command::new(env!("CARGO_BIN_EXE_ats-inspector"))
+    Command::new(env!("CARGO_BIN_EXE_ats-report"))
 }
 
 fn stdout(out: &Output) -> String {

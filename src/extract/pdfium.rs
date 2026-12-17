@@ -16,7 +16,7 @@ static PDFIUM_LIB_BYTES: &[u8] = include_bytes!(env!("PDFIUM_SO_PATH"));
 const PDFIUM_LIB_NAME: &str = env!("PDFIUM_LIB_NAME");
 
 /// Name prefix of the private per-run folders holding a copy of the library.
-const RUN_FOLDER_PREFIX: &str = "ats-inspector-run-";
+const RUN_FOLDER_PREFIX: &str = "ats-report-run-";
 
 /// Leftover run folders older than this are deleted. Writing and loading the
 /// copy takes milliseconds, so this never removes a copy another instance is
@@ -63,21 +63,21 @@ impl PdfiumLibrary {
 fn bundled_dir(var: &impl Fn(&str) -> Option<OsString>) -> PathBuf {
     #[cfg(target_os = "macos")]
     if let Some(home) = var("HOME") {
-        return PathBuf::from(home).join("Library/Caches/ats-inspector");
+        return PathBuf::from(home).join("Library/Caches/ats-report");
     }
 
     #[cfg(target_os = "windows")]
     if let Some(local) = var("LOCALAPPDATA") {
-        return PathBuf::from(local).join("ats-inspector");
+        return PathBuf::from(local).join("ats-report");
     }
 
     #[cfg(all(not(target_os = "macos"), not(target_os = "windows")))]
     {
         if let Some(xdg) = var("XDG_CACHE_HOME").filter(|v| !v.is_empty()) {
-            return PathBuf::from(xdg).join("ats-inspector");
+            return PathBuf::from(xdg).join("ats-report");
         }
         if let Some(home) = var("HOME") {
-            return PathBuf::from(home).join(".cache/ats-inspector");
+            return PathBuf::from(home).join(".cache/ats-report");
         }
     }
 
@@ -297,7 +297,7 @@ mod tests {
 
     fn scratch_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "ats-inspector-pdfium-test-{}-{name}",
+            "ats-report-pdfium-test-{}-{name}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -338,7 +338,7 @@ mod tests {
         assert_eq!(
             library,
             PdfiumLibrary::Bundled {
-                dir: "/Users/someone/Library/Caches/ats-inspector".into()
+                dir: "/Users/someone/Library/Caches/ats-report".into()
             }
         );
     }
@@ -375,14 +375,14 @@ mod tests {
     fn stale_cleanup_removes_only_old_run_and_legacy_cache_folders() {
         let dir = scratch_dir("stale");
         for folder in [
-            "ats-inspector-run-1-0-0",
+            "ats-report-run-1-0-0",
             "pdfium-858f0676a1ac5b66",
             "pdfium-notes",
             "unrelated",
         ] {
             fs::create_dir(dir.join(folder)).unwrap();
         }
-        fs::write(dir.join("ats-inspector-run-file"), "not a folder").unwrap();
+        fs::write(dir.join("ats-report-run-file"), "not a folder").unwrap();
 
         remove_stale_copies(&dir, Duration::from_secs(3600));
         assert_eq!(entries(&dir).len(), 5, "fresh folders are kept");
@@ -390,7 +390,7 @@ mod tests {
         remove_stale_copies(&dir, Duration::ZERO);
         assert_eq!(
             entries(&dir),
-            vec!["ats-inspector-run-file", "pdfium-notes", "unrelated"]
+            vec!["ats-report-run-file", "pdfium-notes", "unrelated"]
         );
         let _ = fs::remove_dir_all(&dir);
     }

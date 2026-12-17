@@ -1,15 +1,15 @@
 [package]
-name = "ats-inspector"
+name = "ats-report"
 version = "0.1.0"
 edition = "2021"
 build = "build.rs"
 
 [lib]
-name = "ats_inspector"
+name = "ats_report"
 path = "src/lib.rs"
 
 [[bin]]
-name = "ats-inspector"
+name = "ats-report"
 path = "src/main.rs"
 required-features = ["cli"]
 

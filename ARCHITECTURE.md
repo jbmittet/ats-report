@@ -1,6 +1,6 @@
 # Architecture
 
-`ats-inspector` is structured as a Rust library (`src/lib.rs`) paired with a thin CLI frontend (`src/main.rs`). Analysis flows through a staged pipeline from PDF extraction to geometric layout evaluation, content parsing, rule checks, scoring, and output rendering.
+`ats-report` is structured as a Rust library (`src/lib.rs`) paired with a thin CLI frontend (`src/main.rs`). Analysis flows through a staged pipeline from PDF extraction to geometric layout evaluation, content parsing, rule checks, scoring, and output rendering.
 
 ## Before & After Refactoring
 

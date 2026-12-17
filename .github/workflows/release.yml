@@ -1,7 +1,7 @@
 name: Release
 
 # Pushing a tag such as v1.2.3 (matching the version in Cargo.toml) builds the
-# binaries, publishes a GitHub release, and updates Formula/ats-inspector.rb
+# binaries, publishes a GitHub release, and updates Formula/ats-report.rb
 # in jbmittet/homebrew-tap.
 
 on:
@@ -90,11 +90,11 @@ jobs:
           TARGET: ${{ matrix.target }}
         run: |
           set -euo pipefail
-          PKG="ats-inspector-${TAG}-${TARGET}"
+          PKG="ats-report-${TAG}-${TARGET}"
           mkdir -p "dist/${PKG}"
-          cp "target/${TARGET}/release/ats-inspector" "dist/${PKG}/ats-inspector"
+          cp "target/${TARGET}/release/ats-report" "dist/${PKG}/ats-report"
           cp LICENSE README.md "dist/${PKG}/"
-          chmod +x "dist/${PKG}/ats-inspector"
+          chmod +x "dist/${PKG}/ats-report"
           tar -C dist -czf "dist/${PKG}.tar.gz" "${PKG}"
           rm -rf "dist/${PKG}"
           (
@@ -181,7 +181,7 @@ jobs:
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
           path: homebrew-tap
 
-      - name: Update Formula/ats-inspector.rb and push
+      - name: Update Formula/ats-report.rb and push
         if: steps.tap_auth.outputs.enabled == 'true'
         shell: bash
         env:
@@ -189,14 +189,14 @@ jobs:
           VERSION: ${{ needs.verify.outputs.version }}
         run: |
           set -euo pipefail
-          SHA_MAC_ARM="$(awk '{print $1}' "dist/ats-inspector-${TAG}-aarch64-apple-darwin.tar.gz.sha256")"
-          SHA_MAC_X64="$(awk '{print $1}' "dist/ats-inspector-${TAG}-x86_64-apple-darwin.tar.gz.sha256")"
-          SHA_LIN_ARM="$(awk '{print $1}' "dist/ats-inspector-${TAG}-aarch64-unknown-linux-gnu.tar.gz.sha256")"
-          SHA_LIN_X64="$(awk '{print $1}' "dist/ats-inspector-${TAG}-x86_64-unknown-linux-gnu.tar.gz.sha256")"
+          SHA_MAC_ARM="$(awk '{print $1}' "dist/ats-report-${TAG}-aarch64-apple-darwin.tar.gz.sha256")"
+          SHA_MAC_X64="$(awk '{print $1}' "dist/ats-report-${TAG}-x86_64-apple-darwin.tar.gz.sha256")"
+          SHA_LIN_ARM="$(awk '{print $1}' "dist/ats-report-${TAG}-aarch64-unknown-linux-gnu.tar.gz.sha256")"
+          SHA_LIN_X64="$(awk '{print $1}' "dist/ats-report-${TAG}-x86_64-unknown-linux-gnu.tar.gz.sha256")"
 
           mkdir -p homebrew-tap/Formula
-          cat > homebrew-tap/Formula/ats-inspector.rb <<EOF
-          class AtsInspector < Formula
+          cat > homebrew-tap/Formula/ats-report.rb <<EOF
+          class AtsReport < Formula
             desc "Shows what an Applicant Tracking System sees in a PDF resume"
             homepage "https://github.com/jbmittet/ats_report"
             version "${VERSION}"
@@ -204,34 +204,34 @@ jobs:
 
             on_macos do
               on_arm do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-inspector-${TAG}-aarch64-apple-darwin.tar.gz"
+                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-aarch64-apple-darwin.tar.gz"
                 sha256 "${SHA_MAC_ARM}"
               end
 
               on_intel do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-inspector-${TAG}-x86_64-apple-darwin.tar.gz"
+                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-x86_64-apple-darwin.tar.gz"
                 sha256 "${SHA_MAC_X64}"
               end
             end
 
             on_linux do
               on_arm do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-inspector-${TAG}-aarch64-unknown-linux-gnu.tar.gz"
+                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-aarch64-unknown-linux-gnu.tar.gz"
                 sha256 "${SHA_LIN_ARM}"
               end
 
               on_intel do
-                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-inspector-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
+                url "https://github.com/jbmittet/ats_report/releases/download/${TAG}/ats-report-${TAG}-x86_64-unknown-linux-gnu.tar.gz"
                 sha256 "${SHA_LIN_X64}"
               end
             end
 
             def install
-              bin.install "ats-inspector"
+              bin.install "ats-report"
             end
 
             test do
-              assert_match version.to_s, shell_output("#{bin}/ats-inspector --version")
+              assert_match version.to_s, shell_output("#{bin}/ats-report --version")
             end
           end
           EOF
@@ -239,10 +239,12 @@ jobs:
           cd homebrew-tap
           git config user.name "Jean-Baptiste Mittet"
           git config user.email "1838004+jbmittet@users.noreply.github.com"
-          git add Formula/ats-inspector.rb
+          git add Formula/ats-report.rb
+          # The formula was first published as ats-inspector; remove that copy.
+          git rm --quiet --ignore-unmatch Formula/ats-inspector.rb
           if git diff --cached --quiet; then
-            echo "Formula/ats-inspector.rb already up to date."
+            echo "Formula/ats-report.rb already up to date."
           else
-            git commit -m "ats-inspector ${VERSION}"
+            git commit -m "ats-report ${VERSION}"
             git push origin HEAD
           fi

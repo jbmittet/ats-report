@@ -1,4 +1,4 @@
-# Default role-agnostic skill taxonomy for ats-inspector.
+# Default role-agnostic skill taxonomy for ats-report.
 # Override at runtime with `--skills-file path/to/custom.toml`.
 
 [[categories]]

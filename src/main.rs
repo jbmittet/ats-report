@@ -1,7 +1,7 @@
 mod cli;
 
 use anyhow::{anyhow, Context, Result};
-use ats_inspector::{inspect_file, render_report, InspectOptions};
+use ats_report::{inspect_file, render_report, InspectOptions};
 use clap::Parser;
 use cli::Args;
 use colored::Colorize;
@@ -149,7 +149,7 @@ mod tests {
 
     fn scratch_dir(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "ats-inspector-write-test-{}-{name}",
+            "ats-report-write-test-{}-{name}",
             std::process::id()
         ));
         let _ = fs::remove_dir_all(&dir);

@@ -22,7 +22,7 @@ pub const TINY_RESUME: &[&str] = &["Jane Doe", "jane@example.com"];
 fn unique_path(extension: &str) -> PathBuf {
     let n = COUNTER.fetch_add(1, Ordering::Relaxed);
     std::env::temp_dir().join(format!(
-        "ats-inspector-test-{}-{}.{}",
+        "ats-report-test-{}-{}.{}",
         std::process::id(),
         n,
         extension

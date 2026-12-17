@@ -1,16 +1,16 @@
-//! Command-line interface of the `ats-inspector` binary.
+//! Command-line interface of the `ats-report` binary.
 //! It belongs to the binary, not to the library: library users never need `clap`.
 
-use ats_inspector::ReportOptions;
+use ats_report::ReportOptions;
 use clap::Parser;
 use std::path::{Path, PathBuf};
 
 #[derive(Parser, Debug)]
 #[command(
-    name = "ats-inspector",
+    name = "ats-report",
     version,
     about = "See your PDF resume the way an ATS does",
-    after_help = "EXAMPLES:\n  ats-inspector resume.pdf\n  ats-inspector resume.pdf --job posting.txt --json report.json\n  ats-inspector resume.pdf --profile backend\n  ats-inspector resume.pdf --skills-file custom-skills.toml\n  ats-inspector resume.pdf --sections-file french-sections.toml\n  ats-inspector resume.pdf --json | jq .score\n  ats-inspector resume.pdf --text-only > resume.txt"
+    after_help = "EXAMPLES:\n  ats-report resume.pdf\n  ats-report resume.pdf --job posting.txt --json report.json\n  ats-report resume.pdf --profile backend\n  ats-report resume.pdf --skills-file custom-skills.toml\n  ats-report resume.pdf --sections-file french-sections.toml\n  ats-report resume.pdf --json | jq .score\n  ats-report resume.pdf --text-only > resume.txt"
 )]
 pub struct Args {
     /// Path to the PDF file

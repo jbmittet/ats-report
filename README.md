@@ -19,7 +19,7 @@ A Rust command-line tool that inspects a PDF and shows what an Applicant Trackin
 - **Job description comparison** (`--job`): skill overlap, missing skills, and frequent non-skill missing keywords
 - **Data-driven section headers and stopwords**: the header spellings (`data/sections.toml`) and job-description stopwords (`data/stopwords.toml`) can be replaced with `--sections-file` and `--stopwords-file`, for example for resumes in another language
 - **Findings** that flag multi-column layouts, reading-order jumps, odd glyphs (icon fonts or custom bullets), and missing sections
-- **JSON export** of the full analysis and library API (`ats_inspector`). Library users who don't need the command line can depend on the crate with `default-features = false`, which leaves out `clap` and `anyhow`
+- **JSON export** of the full analysis and library API (`ats_report`). Library users who don't need the command line can depend on the crate with `default-features = false`, which leaves out `clap` and `anyhow`
 
 ## Requirements
 
@@ -121,16 +121,16 @@ words = ["nous", "vous", "avec", "pour", "dans"]
 
 ## Library usage
 
-The crate is also a library, `ats_inspector`. Without the command line, depend on
+The crate is also a library, `ats_report`. Without the command line, depend on
 it with `default-features = false` (this leaves out `clap`, `anyhow` and `colored`):
 
 ```toml
 [dependencies]
-ats-inspector = { path = "../ats_report", default-features = false }
+ats-report = { path = "../ats_report", default-features = false }
 ```
 
 ```rust
-use ats_inspector::{inspect_file, render_report, InspectOptions, ReportOptions};
+use ats_report::{inspect_file, render_report, InspectOptions, ReportOptions};
 use std::path::Path;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
@@ -161,7 +161,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
   loads it from there and deletes it right away (on Windows, where a loaded library
   can't be deleted, a later run removes it).
 
-The result types are in `ats_inspector::models`; everything not listed here is
+The result types are in `ats_report::models`; everything not listed here is
 internal.
 
 ## Example output
